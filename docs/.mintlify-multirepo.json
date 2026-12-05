@@ -1,0 +1,16 @@
+{
+  "destinations": [
+    "latent",
+    "bvar"
+  ],
+  "sources": {
+    "latent": {
+      "repo": "yigitokar/filmsim-maestro",
+      "sha": "e3db4e2a0a6f2a408da1dbf4440e55032cd09034"
+    },
+    "bvar": {
+      "repo": "yigitokar/rai-bvar",
+      "sha": "f6fe6497b9240c82a9e2d2745e960dffb7a5d172"
+    }
+  }
+}
