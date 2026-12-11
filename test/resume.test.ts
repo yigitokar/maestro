@@ -109,6 +109,7 @@ return { a, b, args };`;
     expect(JSON.parse(readFileSync(path.join(first.handle.runDir, 'run.json'), 'utf8'))).toEqual({
       model: 'model-a',
       runner: 'FakeRunner',
+      dryRun: true,
     });
 
     const runner = new FakeRunner();

@@ -7,12 +7,13 @@ import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Budget } from '../src/budget.js';
-import { hashCall } from '../src/journal.js';
+import * as customTools from '../src/custom-tools.js';
+import { hashCall, Journal } from '../src/journal.js';
 import { FakeRunner } from '../src/testing/fake-runner.js';
 import type { Entry, RunRequest, WorkflowEvent } from '../src/types.js';
-import { type RunHandle, type RunOptions, run } from '../src/workflow.js';
+import { type RunHandle, type RunOptions, readOutcome, run } from '../src/workflow.js';
 
 beforeAll(() => {
   // A developer machine's global git config (gpgsign, hooks) must not leak into the fixtures.
@@ -349,6 +350,109 @@ return { r, code };`,
 
 // ---------------------------------------------------------------------------------------------------
 describe('stop() and skip()', () => {
+  it('can stop during a pending tool import without creating a run', async () => {
+    const dir = await tmp();
+    const loader = vi.spyOn(customTools, 'loadCustomTools').mockImplementationOnce(() => {
+      handle.stop('during import');
+      return new Promise(() => {});
+    });
+    const { handle } = start(dir, { runner: new FakeRunner(), script: `${META()}return agent('new');` });
+    try {
+      await expect(handle.promise).rejects.toMatchObject({ code: 'run_stopped' });
+      expect(existsSync(handle.runDir)).toBe(false);
+    } finally {
+      loader.mockRestore();
+    }
+  });
+
+  it('an immediate stop never starts setup or replaces a saved run', async () => {
+    const dir = await tmp();
+    const runner = new FakeRunner();
+    const script = `${META()}return 'original';`;
+    const first = start(dir, { runner, script });
+    await first.handle.promise;
+    const open = vi.spyOn(Journal, 'open');
+    try {
+      const { handle } = start(dir, {
+        runner,
+        resumeFromRunId: first.handle.runId,
+        script: `${META()}return agent('new');`,
+      });
+      handle.stop('cancel resume');
+      await expect(handle.promise).rejects.toMatchObject({ code: 'run_stopped' });
+      expect(await readOutcome(handle.runDir)).toEqual({ ok: true, result: 'original' });
+      expect(readFileSync(path.join(handle.runDir, 'script.js'), 'utf8')).toBe(script);
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('a stop while opening the journal closes it before settling and preserves the previous attempt', async () => {
+    const dir = await tmp();
+    const runner = new FakeRunner();
+    const script = `${META()}return 'original';`;
+    const first = start(dir, { runner, script });
+    await first.handle.promise;
+    const originalOpen = Journal.open.bind(Journal);
+    let closed = false;
+    const open = vi.spyOn(Journal, 'open').mockImplementationOnce(async (...args) => {
+      const journal = await originalOpen(...args);
+      const close = journal.close.bind(journal);
+      journal.close = async () => {
+        await close();
+        closed = true;
+      };
+      handle.stop('during setup');
+      return journal;
+    });
+    const { handle } = start(dir, {
+      runner,
+      resumeFromRunId: first.handle.runId,
+      script: `${META()}return agent('new');`,
+    });
+    try {
+      await expect(handle.promise).rejects.toMatchObject({ code: 'run_stopped' });
+      expect(closed).toBe(true);
+      expect(await readOutcome(handle.runDir)).toEqual({ ok: true, result: 'original' });
+      expect(readFileSync(path.join(handle.runDir, 'script.js'), 'utf8')).toBe(script);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('stop from agent_start drains the admitted agent and persists a skipped row before rejection', async () => {
+    const dir = await tmp();
+    const runner = new FakeRunner();
+    const { handle, events } = start(dir, { runner, script: `${META()}return agent('first');` });
+    handle.events.once('agent_start', () => handle.stop('on start'));
+    await expect(handle.promise).rejects.toMatchObject({ code: 'run_stopped' });
+    expect(runner.liveCalls).toBe(0);
+    expect(rows(handle.runDir)).toMatchObject([{ status: 'skipped', error: 'run stopped: on start' }]);
+    expect(unpaired(events)).toEqual([]);
+    expect(handle.liveAgents()).toEqual([]);
+    expect(await readOutcome(handle.runDir)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('on start'),
+    });
+    const again = start(dir, { runner, resumeFromRunId: handle.runId });
+    await expect(again.handle.promise).resolves.toBe('fake result for: first');
+    expect(rows(handle.runDir).map((row) => row.status)).toEqual(['skipped', 'ok']);
+  });
+
+  it('stops a script waiting forever without an agent', async () => {
+    const { handle } = start(await tmp(), {
+      runner: new FakeRunner(),
+      script: `${META()}log('waiting'); await new Promise(() => {});`,
+    });
+    handle.events.once('log', () => handle.stop('no agents'));
+    await expect(handle.promise).rejects.toMatchObject({ code: 'run_stopped' });
+    expect(await readOutcome(handle.runDir)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('no agents'),
+    });
+  });
+
   it('stop() with agents queued for the only slot: rejects run_stopped, queued ones never reach the runner', async () => {
     const dir = await tmp();
     let handle!: RunHandle;

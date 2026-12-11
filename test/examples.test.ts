@@ -64,6 +64,32 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // -----------------------------------------------------------------------------------------------------
 
+describe.each(['README.md', 'docs/maestro/getting-started.md'])('quick-review in %s', (file) => {
+  const markdown = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+  const script = [...markdown.matchAll(/```js\r?\n([\s\S]*?)\r?\n```/g)]
+    .map((match) => match[1]!)
+    .find((source) => source.includes('quick-review'));
+
+  it.each([
+    { votes: [null, null], confirm: false },
+    { votes: [false, null], confirm: false },
+    { votes: [false, true], confirm: false },
+    { votes: [false, false], confirm: true },
+  ])('handles refuted votes $votes', async ({ votes, confirm }) => {
+    const finding = { file: 'a.ts', claim: 'wrong result' };
+    let count = 0;
+    const runner = new FakeRunner(({ prompt }) => {
+      if (prompt.includes('correctness')) return { result: { findings: [finding] } };
+      if (prompt.includes('security')) return { result: { findings: [] } };
+      const refuted = votes[count++];
+      return { result: refuted === null ? null : { refuted } };
+    });
+    const { handle } = start(await tmp(), { script, runner, args: { diffRef: 'main...HEAD' } });
+    expect(await handle.promise).toEqual(confirm ? [expect.objectContaining(finding)] : []);
+    expect(count).toBe(2);
+  });
+});
+
 describe('Example 1: review-changes', () => {
   const finding = (file: string, line: number, claim: string) => ({
     file,

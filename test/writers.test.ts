@@ -80,6 +80,101 @@ const worktrees = (repo: string) =>
     .split('\n')
     .filter((l) => l.startsWith('worktree '));
 
+const writerCall = (task: string, label = 'fix') =>
+  `agent('${task}', { label: '${label}', isolation: 'worktree', tools: ${WRITE_TOOLS} })`;
+
+describe('cached writer hand-offs', () => {
+  it('reruns A when B has reset the same branch, then reuses the repaired hand-off', async () => {
+    const repo = await makeRepo();
+    const runner = new FakeRunner((req) => writes(`${req.prompt}.txt`));
+    const script = (task: string) => `${META}return ${writerCall(task)};`;
+    const first = start(repo, { runner, script: script('A'), runId: 'edit' });
+    const original = await first.promise;
+    const branchName = 'wf/edit/fix';
+    expect(rows(first.runDir)[0]?.writer).toEqual({
+      branchName,
+      commitSha: git(repo, 'rev-parse', branchName),
+    });
+    const resume = (task: string) =>
+      start(repo, { runner, script: script(task), resumeFromRunId: 'edit' }).promise;
+
+    await resume('B');
+    expect(git(repo, 'show', `${branchName}:B.txt`)).toBe('B.txt');
+    expect(await resume('A')).toEqual(original);
+    expect(git(repo, 'show', `${branchName}:A.txt`)).toBe('A.txt');
+    expect(await resume('A')).toEqual(original);
+    expect(runner.calls.map((req) => req.prompt)).toEqual(['A', 'B', 'A']);
+  });
+
+  it('preserves manual commits before resetting a stale hand-off', async () => {
+    const repo = await makeRepo();
+    const runner = new FakeRunner(() => writes('A.txt'));
+    const first = start(repo, { runner, script: `${META}return ${writerCall('A')};`, runId: 'moved' });
+    await first.promise;
+    const branch = 'wf/moved/fix';
+    git(repo, 'switch', '-q', branch);
+    await writeFile(path.join(repo, 'manual.txt'), 'manual edit\n');
+    git(repo, 'add', 'manual.txt');
+    git(repo, 'commit', '-qm', 'manual edit');
+    const tip = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'switch', '-q', 'main');
+
+    const again = start(repo, { runner, resumeFromRunId: 'moved' });
+    await expect(again.promise).resolves.toMatchObject({ branchName: branch });
+    expect(runner.liveCalls).toBe(2);
+    expect(git(repo, 'rev-parse', branch)).not.toBe(tip);
+    expect(git(repo, 'show', `refs/maestro/saved/${branch}/${tip}:manual.txt`)).toBe('manual edit');
+  });
+
+  it('reserves the cached branch even when the writer has been relabeled', async () => {
+    const repo = await makeRepo();
+    const runner = new FakeRunner((req) => writes(`${req.prompt}.txt`));
+    await start(repo, { runner, script: `${META}return ${writerCall('A')};`, runId: 'rename' }).promise;
+    const tip = git(repo, 'rev-parse', 'wf/rename/fix');
+    const again = start(repo, {
+      runner,
+      resumeFromRunId: 'rename',
+      script: `${META}await ${writerCall('A', 'renamed')}; return ${writerCall('B')};`,
+    });
+    await expect(again.promise).rejects.toMatchObject({ code: 'duplicate_writer_branch' });
+    expect(git(repo, 'rev-parse', 'wf/rename/fix')).toBe(tip);
+    expect(runner.liveCalls).toBe(1);
+  });
+
+  it('replays a verified source branch, then reruns if only a same-name tag remains', async () => {
+    const repo = await makeRepo();
+    const runner = new FakeRunner(() => writes('A.txt'));
+    const source = start(repo, { runner, script: `${META}return ${writerCall('A')};`, runId: 'source' });
+    const original = await source.promise;
+    const replayFrom = { runId: 'source' };
+    expect(await start(repo, { runner, replayFrom }).promise).toEqual(original);
+    expect(runner.liveCalls).toBe(1);
+
+    const branch = 'wf/source/fix';
+    git(repo, 'tag', branch, `refs/heads/${branch}`);
+    git(repo, 'branch', '-D', branch);
+    const rerun = start(repo, { runner, replayFrom, runId: 'fork' });
+    await expect(rerun.promise).resolves.toMatchObject({ branchName: 'wf/fork/fix' });
+    expect(runner.liveCalls).toBe(2);
+    expect(git(repo, 'show', 'wf/fork/fix:A.txt')).toBe('A.txt');
+    expect(git(repo, 'for-each-ref', 'refs/maestro/saved')).toBe('');
+  });
+
+  it('reruns legacy writers without a recorded commit even when the branch still exists', async () => {
+    const repo = await makeRepo();
+    const runner = new FakeRunner(() => writes('A.txt'));
+    const first = start(repo, { runner, script: `${META}return ${writerCall('A')};`, runId: 'legacy' });
+    const original = await first.promise;
+    const [row] = rows(first.runDir);
+    const { branchName, commitSha } = row!.writer!;
+    delete row!.writer;
+    await writeFile(path.join(first.runDir, 'journal.jsonl'), `${JSON.stringify(row)}\n`);
+    expect(await start(repo, { runner, resumeFromRunId: 'legacy' }).promise).toEqual(original);
+    expect(runner.liveCalls).toBe(2);
+    expect(git(repo, 'rev-parse', `refs/maestro/saved/${branchName}/${commitSha}`)).toBe(commitSha);
+  });
+});
+
 describe('writer agents (spec 3.6)', () => {
   it('4 parallel writers: each result carries branchName wf/<runId>/<label>; clean worktrees are removed', async () => {
     const repo = await makeRepo();

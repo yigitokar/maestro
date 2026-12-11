@@ -25,7 +25,7 @@ The terminal progress tree updates live agent activity and token usage when atta
 | `--args-file <file>` | The script's `args`, read from a JSON file. |
 | `--resume <runId>` | Resume a run. Without a script, the stored script and arguments are reused. |
 | `--budget <n>` | Output-token budget for the run: `20000`, `500k`, `1.5m`. |
-| `--dry-run` | Replace every agent with a fake that answers from the schema. No network. |
+| `--dry-run` | Use offline schema stubs. Include this flag again to resume or replay a dry run. Start a new run to switch modes. |
 | `--cwd <dir>` | The directory agents work in. Default: the current directory. |
 | `--state-dir <dir>` | Where runs are stored. Default: `<cwd>/.maestro`. |
 | `--tools-dir <dir>` | Where custom tools are loaded from. Default: `<state-dir>/tools`. |

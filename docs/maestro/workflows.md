@@ -115,11 +115,11 @@ Inside `parallel` and `pipeline`:
 - More than 4096 items in one call rejects.
 - A stage that returns `null` is a normal value and goes on to the next stage.
 
-Always check for `null`:
+Count explicit votes so failed or skipped agents cannot confirm a finding. For example, this rule requires two approvals.
 
 ```js
 const votes = await parallel(skeptics)
-const cast = votes.filter(Boolean)
+const confirmed = votes.filter(v => v?.refuted === false).length >= 2
 ```
 
 ## Determinism

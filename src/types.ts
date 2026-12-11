@@ -77,6 +77,8 @@ export interface Entry {
   key: string;
   /** For a seeded row, the run that incurred its token usage. */
   cachedFrom?: string;
+  /** Successful worktree handoff verified by the host. Older rows lack the commit and must rerun. */
+  writer?: { branchName: string; commitSha: string };
   label?: string;
   phase?: string;
   /** Inline result, or `{ blob: key }` when `blob` is true (result > 64 KB lives in blobs/<key>.json). */
@@ -202,6 +204,8 @@ export interface RunResult {
  * FakeRunner (src/testing/fake-runner.ts).
  */
 export interface AgentRunner {
+  /** Mark simulated runs so they cannot share saved answers with live runs. */
+  readonly dryRun?: boolean;
   run(req: RunRequest): Promise<RunResult>;
 }
 
@@ -298,6 +302,7 @@ export class MaestroError extends Error {
       | 'determinism'
       | 'nested_workflow'
       | 'run_stopped'
+      | 'run_mode_mismatch'
       | 'journal_unwritable'
       | 'duplicate_writer_branch',
   ) {

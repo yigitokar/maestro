@@ -102,7 +102,7 @@ return patched;`;
     expect(md).toContain('# Run run-fail-1 (audit-and-patch) — failed');
     expect(md).toContain('## Failed Nodes (1)');
     expect(md).toContain('`patch:auth`');
-    expect(md).toContain('--from patch:auth');
+    expect(md).toContain('--from patch:auth --dry-run');
     expect(md).toContain('schema parse failed twice');
     expect(md).toContain('`ingest:alpha`');
     expect(md).toContain('referenced in failing prompt');

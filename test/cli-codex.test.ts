@@ -83,6 +83,17 @@ describe('CLI runner selection', () => {
     expect(AnthropicRunner.prototype.run).not.toHaveBeenCalled();
   });
 
+  it('keeps an offline retry offline when --dry-run was omitted', async () => {
+    const cwd = await tmp();
+    const source = await cli(['run', 'demo.js', '--dry-run'], cwd);
+    const id = /maestro: run (\S+)/.exec(source.stderr)![1]!;
+    const res = await cli(['run', '--resume', id, '--runner', 'codex'], cwd);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain('Use --dry-run');
+    expect(res.stderr).not.toContain('resume with:');
+    expect(CodexRunner.prototype.run).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['run', 'demo.js', '--runner', 'unknown'],
     ['run', 'demo.js', '--runner', 'unknown', '--dry-run'],

@@ -1,12 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentControl, MAX_AGENT_MESSAGE_CHARS, MAX_AGENT_MESSAGES } from '../src/agent-control.js';
 import { main } from '../src/cli.js';
 import { readEntries } from '../src/journal.js';
 import { ProgressTree } from '../src/progress.js';
-import { FakeRunner } from '../src/testing/fake-runner.js';
 import type { AgentRunner, RunRequest, WorkflowEvent } from '../src/types.js';
 import { type RunHandle, run } from '../src/workflow.js';
 
@@ -105,13 +104,14 @@ describe('live workflow controls', () => {
     expect(rows[0]!.messages).toEqual([
       expect.objectContaining({ text: 'Also check cancellation', status: 'delivered' }),
     ]);
-    const resumedRunner = new FakeRunner();
+    // Use the original execution mode. A dry-run runner must not read live results.
+    const resumedRunner = { run: vi.fn(runner.run) };
     const resumed = run({ cwd, runner: resumedRunner, resumeFromRunId: handle.runId });
     handles.push(resumed);
     const resumedLogs: string[] = [];
     resumed.events.on('log', (event) => resumedLogs.push(event.message));
     expect(await resumed.promise).toBe('guided result');
-    expect(resumedRunner.liveCalls).toBe(0);
+    expect(resumedRunner.run).not.toHaveBeenCalled();
     expect(resumedLogs.join('\n')).toContain('reusing cached result with live steering');
     const shown: string[] = [];
     expect(

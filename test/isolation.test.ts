@@ -57,6 +57,10 @@ async function commitIn(wt: string, file: string, content: string): Promise<void
   sh(wt, 'commit', '-q', '-m', `add ${file}`);
 }
 
+function handoff(repo: string, branchName: string) {
+  return { branchName, commitSha: sh(repo, 'rev-parse', `refs/heads/${branchName}`) };
+}
+
 const H = (c: string) => c.repeat(64);
 const worktreeCount = (repo: string) =>
   sh(repo, 'worktree', 'list', '--porcelain')
@@ -134,7 +138,7 @@ describe('Isolation', () => {
       }),
     );
     for (const [i, label] of labels.entries()) {
-      expect(results[i]).toEqual({ branchName: `wf/run4/${label}` });
+      expect(results[i]).toEqual(handoff(repo, `wf/run4/${label}`));
       expect(sh(repo, 'rev-list', '--count', `wf/run4/${label}`, `^${base}`)).toBe('1');
       expect(sh(repo, 'show', `wf/run4/${label}:${label}.txt`)).toBe(label);
     }
@@ -230,7 +234,7 @@ describe('Isolation', () => {
     expect(sh(repo, 'rev-parse', 'wf/res/job')).toBe(base);
     expect(existsSync(path.join(b.path, 'half.txt'))).toBe(false);
     await commitIn(b.path, 'full.txt', 'full\n');
-    expect(await b.close(true)).toEqual({ branchName: 'wf/res/job' });
+    expect(await b.close(true)).toEqual(handoff(repo, 'wf/res/job'));
     // same key may re-claim within one instance too (retry)
     const c = await iso2.open({ key: 'k:0', label: 'job', hash: H('f'), n: 0, writer: true });
     expect(sh(c.path, 'rev-parse', 'HEAD')).toBe(base);
@@ -253,7 +257,7 @@ describe('Isolation', () => {
     expect(sh(a.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD');
     expect(lines.some((l) => l.includes('detached') && l.includes(a.path))).toBe(true);
     await commitIn(b.path, 'done.txt', 'done\n');
-    expect(await b.close(true)).toEqual({ branchName: 'wf/rd/job' });
+    expect(await b.close(true)).toEqual(handoff(repo, 'wf/rd/job'));
   });
 
   it('abort: close(false) removes a clean writer, keeps a dirty one and logs its path', async () => {
@@ -318,7 +322,7 @@ describe('Isolation', () => {
     expect(sh(repo, 'ls-files')).not.toContain('.maestro');
     expect(sh(repo, 'rev-parse', 'HEAD')).not.toBe(base);
     await commitIn(lease.path, 'w.txt', 'w\n');
-    expect(await lease.close(true)).toEqual({ branchName: 'wf/mv/w' });
+    expect(await lease.close(true)).toEqual(handoff(repo, 'wf/mv/w'));
     expect(sh(repo, 'merge-base', 'wf/mv/w', 'main')).toBe(base);
   });
 
@@ -340,7 +344,7 @@ describe('Isolation', () => {
     sh(b.path, 'add', '-A');
     sh(b.path, 'commit', '-q', '-m', 'f');
     expect(sh(b.path, 'show', '--name-only', '--format=', 'HEAD')).toBe('f.txt');
-    expect(await b.close(true)).toEqual({ branchName: 'wf/nm2/w' });
+    expect(await b.close(true)).toEqual(handoff(repo, 'wf/nm2/w'));
     expect(existsSync(b.path)).toBe(false);
     // the real node_modules survived worktree removal
     expect(existsSync(path.join(repo, 'node_modules', 'dep', 'index.js'))).toBe(true);

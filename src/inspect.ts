@@ -91,6 +91,7 @@ export interface InspectReport {
   full?: boolean;
   model?: string;
   runner?: string;
+  dryRun?: boolean;
   replayedFrom?: { runId: string; from?: string };
   outcome?: PersistedOutcome & { resultTruncated?: true };
   firstFailureReplaySelector?: string;
@@ -244,6 +245,7 @@ function parseEventMetadata(events: EventLogLine[]) {
     name,
     model,
     runner,
+    dryRun: lastStart?.dryRun ?? firstStart?.dryRun,
     lastStartIdx,
     endEvent,
     promptByKey,
@@ -585,6 +587,7 @@ export async function inspectRun(
       : evMeta.runner !== undefined
         ? { runner: evMeta.runner }
         : {}),
+    dryRun: typeof runMeta?.dryRun === 'boolean' ? runMeta.dryRun : evMeta.dryRun,
     ...(replayedFrom ? { replayedFrom } : {}),
     ...(reportOutcome !== undefined ? { outcome: reportOutcome } : {}),
     ...(argsPreview !== undefined ? { argsPreview } : {}),
@@ -755,7 +758,11 @@ export function formatInspectMarkdown(report: InspectReport): string {
   if (report.firstFailureReplaySelector !== undefined) {
     const value = report.firstFailureReplaySelector;
     const selector = /^[\w.:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-    lines.push('', `> Replay from first failure: \`maestro replay ${report.runId} --from ${selector}\``);
+    const mode = (report.dryRun ?? report.runner === 'FakeRunner') ? ' --dry-run' : '';
+    lines.push(
+      '',
+      `> Replay from first failure: \`maestro replay ${report.runId} --from ${selector}${mode}\``,
+    );
   }
 
   return `${lines.join('\n')}\n`;

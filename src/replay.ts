@@ -6,10 +6,9 @@
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
-import type { EventLogLine } from './event-log.js';
+import { type EventLogLine, readEventLines } from './event-log.js';
 import { blobFileName, readEntries, resolveBlobFile } from './journal.js';
 import type { Entry } from './types.js';
-import { readEventLines } from './viz.js';
 
 export interface ReplaySpec {
   /** Source runId whose upstream `'ok'` journal rows seed the new run (source run is never mutated). */
