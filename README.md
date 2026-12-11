@@ -24,7 +24,7 @@ Runs are stored under `.maestro/` in the working directory (`runs/<runId>/`, `wo
 
 ## The first script
 
-`review.js`:
+Save this script as `review.js`. A finding needs two explicit `refuted: false` votes to pass. If either skeptic fails or gets skipped, the finding stays unconfirmed.
 
 ```js
 export const meta = {
@@ -48,7 +48,8 @@ const perDim = await pipeline(
       const votes = await parallel([0, 1].map(i => () =>
         agent(`Try to REFUTE this claim: ${f.claim} (${f.file}). If you are not sure, refuted=true. Perspective ${i}.`,
           { label: `verify:${f.file}#${i}`, phase: 'Verify', schema: VERDICT, effort: 'high' })))
-      return votes.filter(Boolean).every(v => !v.refuted) ? { ...f, dimension: d } : null
+      const approvals = votes.filter(v => v?.refuted === false).length
+      return approvals === 2 ? { ...f, dimension: d } : null
     }))
   })
 
@@ -63,13 +64,15 @@ Run it:
 node bin/maestro run review.js --args '{"diffRef":"main...HEAD"}' --budget 300k
 ```
 
-To see the flow without touching the network, add `--dry-run`. Every agent then returns a fake answer made from the schema. To edit the script and run it again cheaply:
+Add `--dry-run` to try the workflow offline with answers generated from the schema. Include `--dry-run` again to resume or replay it. To switch between dry and live execution, start a new run.
+
+After editing the script, use the live run's ID to reuse successful calls and set a budget for the new attempt.
 
 ```bash
-node bin/maestro run review.js --resume <runId>
+node bin/maestro run review.js --resume <runId> --budget 300k
 ```
 
-Every `agent()` call that did not change comes from the journal. Only the changed call and the calls derived from its result run live.
+In this example, Maestro reruns changed calls, calls whose inputs changed as a result, and any failed or skipped calls.
 
 As a library:
 
@@ -318,9 +321,13 @@ The terminal progress tree displays live activity and tokens. `maestro show <run
 
 ## The run directory and resume
 
-The directory `.maestro/runs/<runId>/` holds `script.js`, `args.json`, `run.json`, `journal.jsonl`, `outcome.json` and `blobs/`. `run.json` keeps the run's model and runner: the cache key does not include them, so if one changes on resume, the log warns that the journaled results came from the old model. The journal keeps one line per `agent()` call (`key = sha256(prompt + "\n" + canonicalJSON(opts \ {label, phase})) + ":" + n`). Only `status: 'ok'` lines are cache hits. `null` lines (an API error) and `skipped` lines (budget, a skip, a stop) run again on resume. This is how raising the budget and resuming revives the agents that were cut off. Results larger than 64 KB are written to the file `blobs/<key>.json` (on Windows `-` replaces `:` in the file name; reading accepts both namings). `outcome.json` keeps the final result or the error when the run ends. Every live line also carries a `trace`: the agent's tool calls and the first 2,000 characters of its final text. `maestro show <runId>` lists the agents and the run's `outcome` summary, and `maestro show <runId> <label>` prints the trace of one agent in readable form.
+The directory `.maestro/runs/<runId>/` holds `script.js`, `args.json`, `run.json`, `journal.jsonl`, `outcome.json` and `blobs/`. The journal keeps one line per executed `agent()` call (`key = sha256(prompt + "\n" + canonicalJSON(opts \ {label, phase})) + ":" + n`). The run's default model and runner are recorded in `run.json` and excluded from the key. If you change them on resume, Maestro logs a warning.
 
-The run directory also has `events.jsonl`: every event (an agent started, got a slot, finished, a phase, a log, the budget) is one line with a wall-clock time. The agent's prompt (the first 4,000 characters), model, effort and tools are written here too. The file is only for display. Resume and the cache work from the journal and do not look at this file. If it cannot be written, the run does not stop and one line goes to the log. Every start and every resume is appended to the file with its own `run_start` line.
+Resume and replay reuse successful calls only within the same mode (dry or live). For a writer, Maestro also checks that the branch still points to the recorded commit. A missing branch, changed tip or missing commit ID makes the writer run again. Failed (`null`) and `skipped` calls also run again. This lets you raise the budget and resume a run that ran out of tokens.
+
+Results larger than 64 KB are written to the file `blobs/<key>.json` (on Windows `-` replaces `:` in the file name; reading accepts both namings). `outcome.json` keeps the final result or the error when the run ends. Every live line also carries a `trace`: the agent's tool calls and the first 2,000 characters of its final text. `maestro show <runId>` lists the agents and the run's `outcome` summary, and `maestro show <runId> <label>` prints the trace of one agent in readable form.
+
+The run directory also has `events.jsonl`. Every event carries a wall-clock time. The file includes each agent's prompt (the first 4,000 characters), model, effort and tools. Each attempt starts with a `run_start` line. Replay uses these events to reconstruct call order. For older runs without a saved `dryRun` flag, Maestro also checks the attempt history to detect mixed modes. If event logging fails, Maestro logs a warning and continues. See [Runs, resume and budget](docs/maestro/runs.md) for details and writer branch recovery.
 
 ## Watching a run: `maestro viz`
 

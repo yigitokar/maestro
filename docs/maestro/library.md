@@ -98,6 +98,8 @@ await run({ scriptPath: 'review.js', runner: new CodexRunner() }).promise;
 - `RoutingRunner({ anthropic?, codex?, gemini?, route? })`
 - `FakeRunner`, for tests and dry runs: it answers from the schema and never touches the network.
 
+Maestro records `runner.dryRun` when a run starts. `FakeRunner` sets it to `true`. Set it on any custom runner that simulates responses. Other runners default to live mode. Resuming or replaying a run in a different mode rejects with `run_mode_mismatch` before any agent starts.
+
 A runner of your own is any object with `run(req): Promise<RunResult>`. If it can send a model other than `req.model` (its own setting, a default, a mapping), return the ID it really sent as `RunResult.model`, or `null` when it cannot name that model. Maestro records the value with the call. `maestro eval` prices the call at a reported ID and gives no estimate for `null`. A runner that leaves the field unset is priced at the requested model. The built-in runners report it; `CodexRunner` returns `null` when your Codex configuration picks the model, because it does not learn which one that is.
 
 Gateway models use exact `provider/model` IDs. Set a workflow default; individual agents can override it with `opts.model`:

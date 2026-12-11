@@ -77,6 +77,10 @@ async function commitIn(wt: string, file: string, content: string): Promise<void
   sh(wt, 'commit', '-q', '-m', `add ${file}`);
 }
 
+function handoff(repo: string, branchName: string) {
+  return { branchName, commitSha: sh(repo, 'rev-parse', `refs/heads/${branchName}`) };
+}
+
 const H = (c: string) => c.repeat(64);
 const worktreeCount = (repo: string) =>
   sh(repo, 'worktree', 'list', '--porcelain')
@@ -248,7 +252,7 @@ describe('close: exit verification and cleanup', () => {
     sh(repo, 'worktree', 'lock', lease.path); // makes `git worktree remove` (no --force) fail
     try {
       const res = await lease.close(true);
-      expect(res).toEqual({ branchName: 'wf/lock/w' });
+      expect(res).toEqual(handoff(repo, 'wf/lock/w'));
       expect(existsSync(lease.path)).toBe(true);
       expect(lines.some((l) => l.startsWith('worktree remove failed') && l.includes(lease.path))).toBe(true);
     } finally {
@@ -265,7 +269,7 @@ describe('close: exit verification and cleanup', () => {
     expect(sh(lease.path, 'symbolic-ref', 'HEAD')).toBe('refs/heads/wf/amb/w');
     await commitIn(lease.path, 'a.txt', 'a\n');
     const res = await lease.close(true);
-    expect(res).toEqual({ branchName: 'wf/amb/w' });
+    expect(res).toEqual(handoff(repo, 'wf/amb/w'));
   });
 
   it('committed but left a tracked file modified: no branchName, dirty path + diffstat returned and logged; close is idempotent', async () => {
@@ -367,7 +371,7 @@ describe('resume after an interrupted writer (spec 3.6: -B, not -b)', () => {
     expect(sh(b.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('wf/rc/coordinator');
     expect(sh(b.path, 'rev-parse', 'HEAD')).toBe(sh(repo, 'rev-parse', 'main'));
     await commitIn(b.path, 'done.txt', 'done\n');
-    expect(await b.close(true)).toEqual({ branchName: 'wf/rc/coordinator' });
+    expect(await b.close(true)).toEqual(handoff(repo, 'wf/rc/coordinator'));
   });
 
   it('previous attempt aborted mid-rebase: the re-run opens and hands off', async () => {
@@ -386,7 +390,7 @@ describe('resume after an interrupted writer (spec 3.6: -B, not -b)', () => {
     const b = await iso2.open({ key: 'k:0', label: 'coordinator', hash: H('2'), n: 0, writer: true });
     expect(sh(b.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('wf/rr/coordinator');
     await commitIn(b.path, 'done.txt', 'done\n');
-    expect(await b.close(true)).toEqual({ branchName: 'wf/rr/coordinator' });
+    expect(await b.close(true)).toEqual(handoff(repo, 'wf/rr/coordinator'));
   });
 
   it('crash before close (clean worktree left behind): resume opens a fresh worktree on the reset branch', async () => {
@@ -401,7 +405,7 @@ describe('resume after an interrupted writer (spec 3.6: -B, not -b)', () => {
     expect(b.path).not.toBe(a.path);
     expect(sh(repo, 'rev-parse', 'wf/cr/w')).toBe(base);
     await commitIn(b.path, 'full.txt', 'full\n');
-    expect(await b.close(true)).toEqual({ branchName: 'wf/cr/w' });
+    expect(await b.close(true)).toEqual(handoff(repo, 'wf/cr/w'));
   });
 });
 
@@ -421,7 +425,7 @@ describe('writer branch names (spec 3.6 / Seviye 4: each writer gets its own wf/
       ).rejects.toMatchObject({ code: 'duplicate_writer_branch' });
       expect(sh(repo, 'rev-parse', 'refs/heads/wf/ci/Fix')).toBe(upperTip);
       expect(upperTip).not.toBe(base);
-      expect(await upper.close(true)).toEqual({ branchName: 'wf/ci/Fix' });
+      expect(await upper.close(true)).toEqual(handoff(repo, 'wf/ci/Fix'));
     },
   );
 
@@ -445,7 +449,7 @@ describe('writer branch names (spec 3.6 / Seviye 4: each writer gets its own wf/
       iso.open({ key: 'b:0', label: 'same', hash: H('d'), n: 0, writer: true }),
     ).rejects.toMatchObject({ code: 'duplicate_writer_branch' });
     expect(sh(repo, 'rev-parse', 'wf/dl/same')).toBe(tip);
-    expect(await a.close(true)).toEqual({ branchName: 'wf/dl/same' });
+    expect(await a.close(true)).toEqual(handoff(repo, 'wf/dl/same'));
   });
 });
 
@@ -503,7 +507,7 @@ describe('per-repo mutex and contention', () => {
         return lease.close(true);
       }),
     );
-    for (const [i, r] of results.entries()) expect(r).toEqual({ branchName: `wf/storm/w${i}` });
+    for (const [i, r] of results.entries()) expect(r).toEqual(handoff(repo, `wf/storm/w${i}`));
     expect(worktreeCount(repo)).toBe(1);
     expect(sh(repo, 'status', '--porcelain')).toBe('');
   });

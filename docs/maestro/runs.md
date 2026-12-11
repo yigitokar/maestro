@@ -12,10 +12,10 @@ Every run gets an id such as `20261025-150301-a1b2c3` and a directory `.maestro/
 |---|---|
 | `script.js` | The script as it ran. |
 | `args.json` | The arguments. |
-| `run.json` | The run's model and runner. |
+| `run.json` | The run's model, runner and `dryRun` flag. |
 | `journal.jsonl` | One line per `agent()` call: its key, status, result, token usage, trace and live message audit. `model` is the model ID the runner reported sending, which differs from the requested one when the runner has its own model setting; it is `null` when the runner could not name the model and absent when it reported nothing. Failed and skipped calls also store `failureInput` with the full prompt, options, tool names and the model: the reported ID, else the requested one. |
 | `blobs/` | Results, traces and failure inputs larger than 64 KB, one file each. A row with `failureInputBlob: true` stores its input in `blobs/<key>.input.json`. |
-| `events.jsonl` | Every event with a wall-clock time. The `agent_end` line of a live call carries the same `model`, and `maestro eval` prices the call at it. Otherwise used only for display. |
+| `events.jsonl` | Timestamped events used for the timeline, replay order and checks on older runs. `maestro eval` prices a live call using the model on its `agent_end` event. |
 | `outcome.json` | The final result or error, written when the run ends. |
 
 Add `.maestro/` to your `.gitignore`.
@@ -26,17 +26,23 @@ Add `.maestro/` to your `.gitignore`.
 maestro run review.js --resume <runId>
 ```
 
-Resume runs the script again from the top. Each `agent()` call is looked up in the journal by a key made from its prompt, its options (without `label` and `phase`) and how many times the same call has occurred. A call found with status `ok` returns its stored answer without running.
+Resume runs the script again from the top. Maestro looks up each `agent()` call by its prompt, its options (without `label` and `phase`) and how many times the same call has occurred. A matching `ok` result is eligible for reuse.
 
-This gives resume three uses:
+**Keep the original execution mode.** Include `--dry-run` when resuming or replaying a dry run. To switch between dry and live execution, start a new run. Maestro rejects a mode change before starting agents or modifying the saved run. For older runs, it checks the recorded runner, earlier attempts and the sources of replayed answers. Start a new run if the old journal mixes modes or its origin can't be verified.
+
+**Writer results depend on Git.** Maestro records the branch and commit ID when a writer finishes. A cached writer keeps that branch even if its label changes. If the branch has moved, disappeared or lacks a recorded commit ID, the writer runs again and counts toward the new attempt's budget.
+
+When a stale result requires resetting the same branch, Maestro saves its previous tip under `refs/maestro/saved/` if it differs from the new base. The log gives the exact ref. List these refs with `git for-each-ref refs/maestro/saved` and recover one with `git branch recovered <saved-ref>`. These refs survive `maestro gc`.
+
+### When to resume
 
 - **Edit and rerun.** Change one prompt, and only that agent and the agents that depend on its answer run again.
 - **Continue after a stop.** Agents that were running when the run stopped are recorded as `skipped` and run on resume.
 - **Raise the budget.** Agents that failed (`null`) or were skipped for lack of budget run again. Resume with a larger `--budget` to finish them.
 
-Without a script argument, `--resume <runId>` reuses the stored `script.js` and `args.json`.
+Without a script argument, `--resume <runId>` reuses the stored `script.js` and `args.json`. The CLI's retry command repeats the execution flags you supplied, including the runner and budget. When writing your own command, specify those flags again.
 
-The key includes an agent's own `model` option, but not the run's model (`--model`) or the runner. If you resume with a different one of those, stored answers from the old one are still used, and the log says so.
+The key includes an agent's own `model` option. Changing the run's default model (`--model`) or switching between live providers preserves eligible cached answers. Maestro logs a warning when those settings change.
 
 Successful results produced after live messages are also reused, with an explicit log that steering was involved. Messages and delivery receipts stay in the journal and event log. Edit the workflow prompt when changing a durable instruction; sending a live message does not rewrite the script.
 
@@ -54,7 +60,7 @@ Unlike `--resume` (which mutates `<runId>` in place and reuses any unchanged `ok
 
 | Status | Meaning | On resume |
 |---|---|---|
-| `ok` | The agent returned a result. | Reused |
+| `ok` | The agent returned a result. | Reused if the call matches and any writer commit still checks out |
 | `null` | The agent failed: an API error, an answer that did not fit the schema, a writer that did not commit. | Runs again |
 | `skipped` | The agent did not finish: the run was stopped, the user skipped it, or the budget ran out. | Runs again |
 

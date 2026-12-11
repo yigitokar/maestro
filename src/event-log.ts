@@ -23,6 +23,7 @@ export type EventLogExtra =
       description: string;
       phases: string[];
       runner: string;
+      dryRun?: boolean;
       model: string;
       concurrency: number;
       budget: number | null;
@@ -128,4 +129,44 @@ export class EventLog {
       // Reporting must not break the run either.
     }
   }
+}
+
+/** Complete lines of events.jsonl from byte `from`; a torn last line is left for the next read. */
+export async function readEventLines(
+  runDir: string,
+  from = 0,
+): Promise<{ lines: EventLogLine[]; offset: number }> {
+  // Only the bytes after `from` are read: a live page polls every second and the file only grows.
+  let fh: FileHandle;
+  try {
+    fh = await open(join(runDir, EVENT_LOG_FILE), 'r');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { lines: [], offset: 0 };
+    throw err;
+  }
+  let data: Buffer;
+  let start: number;
+  try {
+    const { size } = await fh.stat();
+    start = from > 0 && from <= size ? from : 0;
+    data = Buffer.alloc(size - start);
+    const { bytesRead } = await fh.read(data, 0, data.length, start);
+    data = data.subarray(0, bytesRead);
+  } finally {
+    await fh.close();
+  }
+  const lines: EventLogLine[] = [];
+  let pos = 0;
+  while (pos < data.length) {
+    const nl = data.indexOf(0x0a, pos);
+    if (nl === -1) break;
+    try {
+      const parsed = JSON.parse(data.toString('utf8', pos, nl)) as EventLogLine;
+      if (parsed && typeof parsed === 'object' && typeof parsed.t === 'number') lines.push(parsed);
+    } catch {
+      // A malformed line is skipped; the log is audit-only.
+    }
+    pos = nl + 1;
+  }
+  return { lines, offset: start + pos };
 }

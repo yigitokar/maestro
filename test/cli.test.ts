@@ -123,7 +123,69 @@ return await agent('look it up', { label: 'look', tools: ['echo'] });`,
     expect(res.code).toBe(1);
     expect(res.stdout).toBe('');
     expect(res.stderr).toMatch(/failed: boom/);
-    expect(res.stderr).toMatch(/maestro run --resume \S+/);
+    expect(res.stderr).toMatch(/maestro run --resume \S+ --dry-run\n/);
+  });
+
+  it('keeps the runner, limits and quoted paths in the resume hint without echoing args', async () => {
+    const dir = await tmp();
+    await writeFile(
+      path.join(dir, 'bad.js'),
+      `export const meta = { name: 'b', description: 'd' };
+throw new Error('boom');`,
+    );
+    const res = await cli(
+      [
+        'run',
+        'bad.js',
+        '--runner=codex',
+        '--model',
+        'gpt-test',
+        '--structured-mode',
+        'single-stage',
+        '--budget',
+        '50k',
+        '--concurrency',
+        '2',
+        '--cwd',
+        'my repo',
+        '--state-dir',
+        "user's state",
+        '--tools-dir',
+        '$HOME/tools',
+        '--args',
+        '{"secret":"private-value"}',
+      ],
+      dir,
+    );
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain('failed: boom');
+    const id = /maestro: run (\S+)/.exec(res.stderr)![1];
+    expect(res.stderr.split('resume with: ')[1]?.trim()).toBe(
+      `maestro run --resume ${id} --runner codex --model gpt-test --structured-mode single-stage ` +
+        `--budget 50k --concurrency 2 --cwd 'my repo' --state-dir 'user'\\''s state' --tools-dir '$HOME/tools'`,
+    );
+    expect(res.stderr).not.toContain('private-value');
+  });
+
+  it('hints at resuming the failed replay with its own flags and ID', async () => {
+    const dir = await tmp();
+    await writeFile(path.join(dir, 'demo.js'), SCRIPT);
+    const source = await cli(['run', 'demo.js', '--dry-run', '--args', '{"topic":"x"}'], dir);
+    const sourceId = /maestro: run (\S+)/.exec(source.stderr)![1]!;
+    const failed = await cli(['replay', sourceId, '--from', 'sum', '--dry-run', '--budget', '1'], dir);
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toContain('budget exceeded');
+    const replayId = /maestro: replay (\S+)/.exec(failed.stderr)![1];
+    expect(replayId).not.toBe(sourceId);
+    expect(failed.stderr.split('resume with: ')[1]?.trim()).toBe(
+      `maestro run --resume ${replayId} --dry-run --budget 1`,
+    );
+  });
+
+  it('skips the resume hint when setup failed before saving a script', async () => {
+    const res = await cli(['run', 'missing.js', '--dry-run'], await tmp());
+    expect(res.code).toBe(1);
+    expect(res.stderr).not.toContain('resume with:');
   });
 
   it('without --dry-run and without ANTHROPIC_API_KEY: explains and exits 1, nothing runs', async () => {

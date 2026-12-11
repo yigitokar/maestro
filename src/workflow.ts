@@ -10,9 +10,9 @@ import path from 'node:path';
 import { AgentControl } from './agent-control.js';
 import { Budget, type BudgetLease } from './budget.js';
 import { EMPTY_TOOL_REGISTRY, loadCustomTools, type ToolRegistry } from './custom-tools.js';
-import { EVENT_LOG_PROMPT_CHARS, EventLog } from './event-log.js';
+import { EVENT_LOG_PROMPT_CHARS, EventLog, readEventLines } from './event-log.js';
 import { Isolation, type WorktreeLease } from './isolation.js';
-import { hashCall, Journal, makeKey, Occurrences } from './journal.js';
+import { hashCall, Journal, makeKey, Occurrences, readEntries } from './journal.js';
 import { prepareReplaySeed, type ReplaySeed, type ReplaySpec, writeReplaySeed } from './replay.js';
 import { AnthropicRunner, systemPrompt } from './runner.js';
 import {
@@ -135,6 +135,67 @@ export async function readOutcome(runDir: string): Promise<PersistedOutcome | un
   }
 }
 
+/** Validate before touching the source. An in-place retry must never mix stub and provider
+ * results, or unexpectedly turn an offline retry into a paid run. */
+export async function checkRunMode(runDir: string, runner?: AgentRunner, seen = new Set<string>()) {
+  seen.add(runDir);
+  const saved = await readFile(path.join(runDir, 'run.json'), 'utf8')
+    .then(JSON.parse)
+    .catch(() => null);
+  const dryRun = runner?.dryRun === true;
+  let previous: boolean | undefined = saved?.dryRun;
+  if (typeof previous !== 'boolean') {
+    // Older run.json records only the most recent runner. Check for earlier attempts in the
+    // other mode too, since their successful rows may still be in the journal.
+    const [{ lines }, rows] = await Promise.all([readEventLines(runDir), readEntries(runDir)]).catch((e) => {
+      throw new MaestroError(
+        `Cannot verify the execution mode of ${path.basename(runDir)}. Start a new run. ${errorText(e)}`,
+        'run_mode_mismatch',
+      );
+    });
+    const modes = new Set<boolean>();
+    if (typeof saved?.runner === 'string') modes.add(saved.runner === 'FakeRunner');
+    for (const line of lines) {
+      if (line.type === 'run_start' && typeof line.runner === 'string') {
+        modes.add(line.dryRun ?? line.runner === 'FakeRunner');
+      }
+    }
+    if (modes.size !== 1) {
+      throw new MaestroError(
+        'Cannot establish a single dry-run or live mode for this journal. Start a new run.',
+        'run_mode_mismatch',
+      );
+    }
+    previous = modes.has(true);
+    // Before mode checks existed, a live replay could inherit rows from an offline source.
+    // Trace only the runs that contributed rows. Never treat an unverified seed as live.
+    for (const row of rows) {
+      if (row.cachedFrom === undefined) continue;
+      if (!SAFE_ID.test(row.cachedFrom)) throw new MaestroError('Invalid replay source', 'run_mode_mismatch');
+      const source = path.join(path.dirname(runDir), row.cachedFrom);
+      if (!seen.has(source)) {
+        try {
+          await checkRunMode(source, runner, seen);
+        } catch {
+          throw new MaestroError(
+            `Cannot verify that results copied from ${row.cachedFrom} used the same execution mode. Start a new run.`,
+            'run_mode_mismatch',
+          );
+        }
+      }
+    }
+  }
+  if (previous !== dryRun) {
+    throw new MaestroError(
+      previous
+        ? 'This is a dry run. Use --dry-run to resume or replay it, or start a new live run.'
+        : 'This is a live run. Start a new run with --dry-run to simulate it offline.',
+      'run_mode_mismatch',
+    );
+  }
+  return saved as { model?: string; runner?: string } | null;
+}
+
 export interface ReplayOptions extends Omit<RunOptions, 'resumeFromRunId' | 'replayFrom'> {
   /** Source runId whose upstream `'ok'` journal rows seed this forked replay. */
   fromRunId: string;
@@ -160,6 +221,11 @@ export function run(opts: RunOptions): RunHandle {
 
   let stopped = false;
   let stopReason: string | undefined;
+  let settled = false;
+  let interruptScript!: () => void;
+  const interrupted = new Promise<void>((resolve) => {
+    interruptScript = resolve;
+  });
   let finished = false;
   /** First journal append failure: the run fails with it (spec 3.1, a half-recorded run is unacceptable). */
   let fatal: unknown;
@@ -186,6 +252,7 @@ export function run(opts: RunOptions): RunHandle {
   const eventLog = new EventLog((m) => emitLog(m));
 
   const emit = (ev: WorkflowEvent): void => {
+    if (settled) return;
     eventLog.record(ev);
     try {
       events.emit('event', ev);
@@ -235,7 +302,13 @@ export function run(opts: RunOptions): RunHandle {
     const n = occurrences.next(hash);
     const key = makeKey(hash, n);
 
-    const hit = journal!.get(key);
+    let hit = journal!.get(key);
+    // A writer's branch may have moved since this prompt last ran. Reserve the branch that was
+    // actually returned (which can have a previous label), and only if it still has the same tip.
+    if (hit && writer && !getIsolation().claimCachedWriter(hit)) {
+      emitLog(`agent ${o.label ?? key}: cached writer commit cannot be verified, rerunning`, frame.group);
+      hit = undefined;
+    }
     if (hit) {
       if (hit.messages?.some((message) => message.status === 'delivered')) {
         emitLog(
@@ -243,9 +316,7 @@ export function run(opts: RunOptions): RunHandle {
           frame.group,
         );
       }
-      // Step 2: cache hit. No cap, no budget, no worktree, no slot. A cached writer still owns its
-      // branch (its hand-off, spec 3.6): a live same-label sibling must not -B reset it.
-      if (writer) getIsolation().claim({ key, label: o.label, hash, n, writer });
+      // Step 2: cache hit. No cap, no budget, no worktree, no slot.
       const id = nextId++;
       const base = eventBase(frame, id, key, o);
       emit({ type: 'agent_start', ...base });
@@ -304,6 +375,7 @@ export function run(opts: RunOptions): RunHandle {
     let error: string | undefined;
     let raw: string | undefined;
     let worktree: Entry['worktree'];
+    let handoff: Entry['writer'];
     let wt: WorktreeLease | undefined;
     try {
       // Step 4: worktree under the isolation mutex; no slot is held meanwhile (spec 3.4).
@@ -376,8 +448,9 @@ export function run(opts: RunOptions): RunHandle {
         const close = await wt.close(status === 'ok');
         if (writer && status === 'ok') {
           // spec 3.6: the hand-off is the branch, verified from git; the agent never names it.
-          if (close.branchName) {
+          if (close.branchName && close.commitSha) {
             const branchName = close.branchName;
+            handoff = { branchName, commitSha: close.commitSha };
             result = isPlainObject(result) ? { ...result, branchName } : { result, branchName };
           } else {
             status = 'null';
@@ -425,6 +498,7 @@ export function run(opts: RunOptions): RunHandle {
               tools: a.tools.map((t) => t.name),
             },
       worktree,
+      writer: handoff,
       trace: res?.trace,
       messages: control.messages(),
     });
@@ -558,6 +632,7 @@ export function run(opts: RunOptions): RunHandle {
   async function main(): Promise<unknown> {
     // Let the caller attach listeners before the first event.
     await Promise.resolve();
+    if (stopped) throw stopError();
     if (!SAFE_ID.test(runId)) throw new Error(`invalid runId "${runId}"`);
     if (opts.resumeFromRunId !== undefined && opts.replayFrom !== undefined) {
       throw new Error('pass either resumeFromRunId or replayFrom, not both');
@@ -576,6 +651,9 @@ export function run(opts: RunOptions): RunHandle {
       if (replaySpec.runId === runId) {
         throw new Error(`replay runId "${runId}" must differ from source runId "${replaySpec.runId}"`);
       }
+      if (!existsSync(path.join(stateDir, 'runs', replaySpec.runId))) {
+        throw new Error(`no run ${replaySpec.runId} under ${path.dirname(runDir)}`);
+      }
     }
     const given = [opts.script, opts.scriptPath, opts.name].filter((v) => v !== undefined).length;
     if (given > 1) throw new Error('pass exactly one of script, scriptPath or name');
@@ -587,6 +665,7 @@ export function run(opts: RunOptions): RunHandle {
     }
 
     const sourceRunDir = replaySpec !== undefined ? path.join(stateDir, 'runs', replaySpec.runId) : runDir;
+    const before = resume || replaySpec !== undefined ? await checkRunMode(sourceRunDir, opts.runner) : null;
     let replaySeed: ReplaySeed | undefined;
     if (replaySpec !== undefined) {
       // Validate source run and `--from` selector before creating the new run directory.
@@ -611,8 +690,12 @@ export function run(opts: RunOptions): RunHandle {
       args = JSON.parse(await readFile(sourceArgsFile, 'utf8'));
     args = normalizeArgs(args);
     // Before the run dir too: agent() picks tools synchronously, and a bad tool file fails the start.
-    customTools = await loadCustomTools({ tools: opts.tools, toolsDir });
+    if (stopped) throw stopError();
+    const tools = await Promise.race([loadCustomTools({ tools: opts.tools, toolsDir }), interrupted]);
+    if (!tools || stopped) throw stopError();
+    customTools = tools;
     if (customTools.size > 0) emitLog(`custom tools: ${[...customTools.keys()].join(', ')}`);
+    if (stopped) throw stopError();
 
     if (replaySeed !== undefined) {
       await writeReplaySeed(runDir, replaySeed);
@@ -620,38 +703,40 @@ export function run(opts: RunOptions): RunHandle {
 
     // spec 3.1: if the journal cannot be written the run does not start.
     journal = await Journal.open(runDir, { log: (m) => emitLog(m) });
-    runOpened = true;
-    if (resume) await rm(path.join(runDir, OUTCOME_FILE), { force: true }).catch(() => {});
-    const replayedFromMeta = replaySeed
-      ? withDefined({ runId: replaySeed.sourceRunId, from: replaySeed.from })
-      : undefined;
-    await eventLog.open(runDir, {
-      t: startedAt,
-      line: withDefined({
-        type: 'run_start' as const,
-        resume,
-        replayedFrom: replayedFromMeta,
-        name: parsed.meta.name,
-        description: parsed.meta.description,
-        phases: (parsed.meta.phases ?? []).map((ph) => ph.title),
-        runner: getRunner().constructor.name,
-        model,
-        concurrency: opts.concurrency ?? defaultConcurrency(),
-        budget: opts.budget instanceof Budget ? opts.budget.total : (opts.budget ?? null),
-      }),
-    });
-    if (replaySeed) {
-      const targetDesc = replaySeed.target
-        ? ` from ${replaySeed.target.label ?? `#${replaySeed.target.id}`}`
-        : '';
-      emitLog(
-        `replay: forked from ${replaySeed.sourceRunId}${targetDesc} ` +
-          `(seeded ${replaySeed.seededRows.length} cached agent${replaySeed.seededRows.length === 1 ? '' : 's'}, ` +
-          `invalidated ${replaySeed.invalidatedCount})`,
-      );
-    }
-    warnUnknownMetaKeys(parsed.meta);
     try {
+      if (stopped && resume) throw stopError();
+      runOpened = true;
+      if (resume) await rm(path.join(runDir, OUTCOME_FILE), { force: true }).catch(() => {});
+      const replayedFromMeta = replaySeed
+        ? withDefined({ runId: replaySeed.sourceRunId, from: replaySeed.from })
+        : undefined;
+      await eventLog.open(runDir, {
+        t: startedAt,
+        line: withDefined({
+          type: 'run_start' as const,
+          resume,
+          replayedFrom: replayedFromMeta,
+          name: parsed.meta.name,
+          description: parsed.meta.description,
+          phases: (parsed.meta.phases ?? []).map((ph) => ph.title),
+          runner: getRunner().constructor.name,
+          dryRun: getRunner().dryRun === true,
+          model,
+          concurrency: opts.concurrency ?? defaultConcurrency(),
+          budget: opts.budget instanceof Budget ? opts.budget.total : (opts.budget ?? null),
+        }),
+      });
+      if (replaySeed) {
+        const targetDesc = replaySeed.target
+          ? ` from ${replaySeed.target.label ?? `#${replaySeed.target.id}`}`
+          : '';
+        emitLog(
+          `replay: forked from ${replaySeed.sourceRunId}${targetDesc} ` +
+            `(seeded ${replaySeed.seededRows.length} cached agent${replaySeed.seededRows.length === 1 ? '' : 's'}, ` +
+            `invalidated ${replaySeed.invalidatedCount})`,
+        );
+      }
+      warnUnknownMetaKeys(parsed.meta);
       await writeFile(scriptFile, source);
       await writeFile(argsFile, `${JSON.stringify(args)}\n`);
       // The cache key covers the prompt and the agent's own opts, not the run's default model or its
@@ -661,6 +746,7 @@ export function run(opts: RunOptions): RunHandle {
       const config = withDefined({
         model,
         runner: getRunner().constructor.name,
+        dryRun: getRunner().dryRun === true,
         replayedFrom: replaySeed
           ? withDefined({
               runId: replaySeed.sourceRunId,
@@ -671,7 +757,6 @@ export function run(opts: RunOptions): RunHandle {
           : undefined,
       });
       if (resume) {
-        const before = await readFile(configFile, 'utf8').then(JSON.parse, () => null);
         for (const k of ['model', 'runner'] as const) {
           if (typeof before?.[k] === 'string' && before[k] !== config[k]) {
             emitLog(
@@ -707,7 +792,12 @@ export function run(opts: RunOptions): RunHandle {
         if (stopped) throw stopError();
         const top: Frame = { depth: 0 };
         try {
-          return await runScript(parsed, args, hooksFor(top), { filename: scriptFile });
+          // A script can be awaiting a promise unrelated to an agent. Let stop() release that
+          // wait, but always drain agents and close the journal here, after synchronous hooks return.
+          return await Promise.race([
+            runScript(parsed, args, hooksFor(top), { filename: scriptFile }),
+            interrupted,
+          ]);
         } finally {
           finished = true;
           // Agents the script left behind are aborted and journaled before the run settles.
@@ -726,13 +816,7 @@ export function run(opts: RunOptions): RunHandle {
     }
   }
 
-  let settle!: { resolve: (v: unknown) => void; reject: (e: unknown) => void };
-  let settled = false;
-  const promise = new Promise<unknown>((resolve, reject) => {
-    settle = { resolve, reject };
-  });
-  // Never rejects: finish() settles the run only after this, so a throw here would leave the run pending
-  // and, unhandled, end the process. A result JSON cannot hold (a BigInt, a cycle) gets no outcome file.
+  // A result JSON cannot hold (a BigInt, a cycle) gets no outcome file.
   const writeOutcome = async (ok: boolean, v: unknown): Promise<void> => {
     if (!runOpened) return;
     const finalPath = path.join(runDir, OUTCOME_FILE);
@@ -747,26 +831,23 @@ export function run(opts: RunOptions): RunHandle {
       await rm(tmpPath, { force: true }).catch(() => {});
     }
   };
-  const finish = (ok: boolean, v: unknown) => {
-    if (settled) return;
+  const finish = async (ok: boolean, v: unknown) => {
     settled = true;
+    if (stopped) {
+      ok = false;
+      v = stopError();
+    }
     eventLog.record(withDefined({ type: 'run_end' as const, ok, error: ok ? undefined : errorText(v) }));
     // Settle once outcome.json and events.jsonl are on disk: a resume or reader right after sees both.
-    void Promise.all([writeOutcome(ok, v), eventLog.close()]).then(() => {
-      if (ok) settle.resolve(v);
-      else settle.reject(v);
-    });
+    await Promise.all([writeOutcome(ok, v), eventLog.close()]);
+    if (!ok) throw v;
+    return v;
   };
-  promise.catch(() => {});
-
-  main().then(
-    (v) => {
-      if (!stopped) finish(true, v);
-    },
-    (e) => {
-      if (!stopped) finish(false, e);
-    },
+  const promise = main().then(
+    (v) => finish(true, v),
+    (e) => finish(false, e),
   );
+  promise.catch(() => {});
 
   return {
     runId,
@@ -778,13 +859,7 @@ export function run(opts: RunOptions): RunHandle {
       stopped = true;
       stopReason = reason;
       runController.abort(stopError());
-      // spec null/throw table: the script rejects, the journal stays (every aborted agent has its row).
-      // The journal is closed before the promise settles: a resume started right after must not find it
-      // still open (agent() throws once stopped, so nothing can append any more).
-      void drain()
-        .then(() => journal?.close())
-        .catch(() => {})
-        .then(() => finish(false, stopError()));
+      interruptScript();
     },
     skip(agentId: number): boolean {
       const c = skipControllers.get(agentId);

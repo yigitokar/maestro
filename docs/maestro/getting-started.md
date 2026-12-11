@@ -22,7 +22,7 @@ The command is `maestro`. To run it without installing, write `npx maestro-workf
 
 ## A first workflow
 
-Save this as `review.js`. It looks for problems in a change from two angles, then asks two skeptics to try to refute each finding. A finding survives only if no skeptic refutes it.
+Save this as `review.js`. It looks for problems in a change from two angles, then asks two skeptics to try to refute each finding. Both skeptics must return `refuted: false` for a finding to pass. A failed or skipped skeptic leaves the finding unconfirmed.
 
 ```js
 export const meta = {
@@ -46,7 +46,8 @@ const perAngle = await pipeline(
       const votes = await parallel([0, 1].map(i => () =>
         agent(`Try to refute this claim: ${f.claim} (${f.file}). If you are not sure, set refuted=true. View ${i}.`,
           { label: `verify:${f.file}#${i}`, phase: 'Verify', schema: VERDICT, effort: 'high' })))
-      return votes.filter(Boolean).every(v => !v.refuted) ? { ...f, angle } : null
+      const approvals = votes.filter(v => v?.refuted === false).length
+      return approvals === 2 ? { ...f, angle } : null
     }))
   })
 
@@ -79,13 +80,13 @@ Maestro writes its state under `.maestro/` in the directory you run it in. Add `
 
 ## Change the script and run again cheaply
 
-Every run has an id, printed when it starts. Resume reuses the answers of every `agent()` call that did not change.
+Maestro prints a run ID when it starts. Use the ID from the live run to reuse successful calls and set a budget for the new attempt.
 
 ```bash
-maestro run review.js --resume <runId>
+maestro run review.js --resume <runId> --budget 300k
 ```
 
-Only the calls you changed, and the calls that depend on their answers, run again.
+Maestro reruns changed calls, calls whose inputs changed as a result, and any failed or skipped calls. To resume a dry run offline, include `--dry-run` again. Dry runs and live runs use separate cached answers.
 
 ## Look at a run
 

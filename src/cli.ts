@@ -26,9 +26,10 @@ import { AnthropicRunner, type StructuredMode } from './runner.js';
 import { parseScript } from './runtime.js';
 import { FakeRunner } from './testing/fake-runner.js';
 import type { AgentRunner, Entry, LiveAgentStatus, Usage } from './types.js';
+import { MaestroError } from './types.js';
 import { addUsage, cacheReadRatio, totalInput } from './usage.js';
 import { exportVizHtml, exportVizWidget, readEventLines, serveViz } from './viz.js';
-import { readOutcome, run, SAFE_ID } from './workflow.js';
+import { type RunHandle, readOutcome, run, SAFE_ID } from './workflow.js';
 
 export const USAGE = `usage:
   maestro run <script.js> [--args <json>] [--args-file <file>] [--resume <runId>] [--budget <500k>]
@@ -345,6 +346,29 @@ async function parseExecutionOptions(p: Parsed, io: CliIO): Promise<ExecutionOpt
   };
 }
 
+/** Resume reads the saved script and args. Keep execution settings, never echo the args or replay selector. */
+function writeResumeHint(p: Parsed, io: CliIO, { runId, runDir }: RunHandle): void {
+  if (!SAFE_ID.test(runId) || !existsSync(path.join(runDir, 'script.js'))) return;
+  const command = ['maestro', 'run', '--resume', runId];
+  if (p.flags.has('dry-run')) command.push('--dry-run');
+  for (const key of [
+    'runner',
+    'model',
+    'structured-mode',
+    'budget',
+    'concurrency',
+    'cwd',
+    'state-dir',
+    'tools-dir',
+  ]) {
+    const value = str(p, key);
+    if (value === undefined) continue;
+    const quoted = /^[\w./:+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+    command.push(`--${key}`, quoted);
+  }
+  io.stderr.write(`maestro: resume with: ${command.join(' ')}\n`);
+}
+
 async function runCommand(p: Parsed, io: CliIO): Promise<number> {
   if (p.positionals.length > 1)
     throw new UsageError(`unexpected arguments: ${p.positionals.slice(1).join(' ')}`);
@@ -377,7 +401,7 @@ async function runCommand(p: Parsed, io: CliIO): Promise<number> {
     return 0;
   } catch (e) {
     io.stderr.write(`maestro: run ${handle.runId} failed: ${errorText(e)}\n`);
-    io.stderr.write(`maestro: resume with: maestro run --resume ${handle.runId}\n`);
+    if (!(e instanceof MaestroError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
     return 1;
   } finally {
     detach();
@@ -420,7 +444,7 @@ async function replayCommand(p: Parsed, io: CliIO): Promise<number> {
     return 0;
   } catch (e) {
     io.stderr.write(`maestro: replay ${handle.runId} failed: ${errorText(e)}\n`);
-    io.stderr.write(`maestro: resume with: maestro run --resume ${handle.runId}\n`);
+    if (!(e instanceof MaestroError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
     return 1;
   } finally {
     detach();

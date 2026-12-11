@@ -9,7 +9,7 @@ import { loadCustomTools } from './custom-tools.js';
 import { prepareReplaySeed } from './replay.js';
 import { parseScript } from './runtime.js';
 import type { AgentMessageReceipt, LiveAgentStatus, ToolDef } from './types.js';
-import { type RunHandle, type RunOptions, run, SAFE_ID } from './workflow.js';
+import { checkRunMode, type RunHandle, type RunOptions, run, SAFE_ID } from './workflow.js';
 
 export const WORKFLOW_TOOL_NAME = 'Workflow';
 
@@ -237,7 +237,6 @@ export async function handleWorkflowToolCall(
     const runsDir = path.join(stateDir, 'runs');
     const storedScript = path.join(runsDir, resume, 'script.js');
     if (!existsSync(path.join(runsDir, resume))) return fail(`no run ${resume} under ${runsDir}`);
-    if (liveRuns.has(resume)) return fail(`run ${resume} is still running; stop it before resuming`);
     if (script === undefined) {
       // Validated here, not passed on: run() rereads the stored script.js itself (decision 10).
       let stored: string;
@@ -252,6 +251,13 @@ export async function handleWorkflowToolCall(
         return fail(`invalid stored workflow script: ${errorText(err)}`);
       }
     }
+    try {
+      await checkRunMode(path.join(runsDir, resume), ctx.runner);
+    } catch (err) {
+      return fail(errorText(err));
+    }
+    // No await between the registry check and registration, even when two resumes arrive together.
+    if (liveRuns.has(resume)) return fail(`run ${resume} is still running; stop it before resuming`);
   }
   if (script !== undefined) {
     try {
@@ -333,6 +339,7 @@ export async function handleWorkflowReplayCall(
   let seed: Awaited<ReturnType<typeof prepareReplaySeed>>;
   try {
     seed = await prepareReplaySeed(sourceRunDir, fromRunId, from);
+    await checkRunMode(sourceRunDir, ctx.runner);
   } catch (err) {
     return fail(errorText(err));
   }

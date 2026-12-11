@@ -81,7 +81,7 @@ The transform in the middle needs no barrier; move it into a pipeline stage. If 
 
 ## Patterns
 
-- **Adversarial verify**: N independent skeptics per finding, each trying to REFUTE it; drop the finding if the majority refutes it. Tell them "if you are not sure, refuted=true".
+- **Adversarial verification.** Ask independent skeptics to refute each finding. Keep it only when a majority of the assigned skeptics explicitly return `refuted: false`. Failed and skipped votes never count toward that majority. Tell each skeptic "if you are not sure, refuted=true".
 - **Perspective diversity**: instead of calling the same skeptic N times, give each a different lens (reproducibility, intent and edge cases, the existing tests).
 - **Judge panel**: produce designs from N angles (MVP-first, risk-first, user-first), score them with a parallel jury, synthesize from the winner.
 - **Loop-until-dry**: for discovery of unknown size, loop until two rounds in a row bring nothing new. Dedup against `seen`, not against `confirmed`; otherwise a finding the jury rejected comes back every round.
@@ -105,7 +105,8 @@ const perDim = await pipeline(DIMENSIONS,
       const votes = await parallel([0, 1, 2].map(i => () =>
         agent(`Try to REFUTE this claim: ${f.claim} (${f.file}:${f.line}). If you are not sure, refuted=true. Perspective ${i}.`,
           { label: `verify:${f.file}:${f.line}#${i}`, phase: 'Verify', schema: VERDICT, effort: 'high' })))
-      return votes.filter(Boolean).filter(v => !v.refuted).length >= 2 ? { ...f, dimension: d } : null
+      const approvals = votes.filter(v => v?.refuted === false).length
+      return approvals >= 2 ? { ...f, dimension: d } : null
     }))
   })
 const confirmed = perDim.filter(Boolean).flat().filter(Boolean)
@@ -148,7 +149,9 @@ The full versions, with the `FINDINGS`, `VERDICT` and `BUGS` schemas, are in the
 
 ## Resume and the journal
 
-Every run keeps `script.js`, `args.json`, `journal.jsonl` and `blobs/` under `.maestro/runs/<runId>/`. When you edit the script and run it again with `resumeFromRunId`, every call that did not change comes from the cache. A hit is decided per call: if one prompt in the middle changes, only that call and the calls that take its result into their prompt run live, and independent siblings come from the cache. The same script with the same args means zero live calls. Only `ok` records are cache hits: null records (an API error) and skipped records (budget or a skip) run again on resume. This is how raising the budget and resuming revives the agents that were cut off.
+Every run keeps `script.js`, `args.json`, `journal.jsonl` and `blobs/` under `.maestro/runs/<runId>/`. To edit a workflow, pass the new script with `resumeFromRunId`. Maestro reuses successful calls whose inputs match. A changed prompt reruns that call and any downstream calls whose inputs change. Failed and skipped calls run again, so you can raise the budget to finish interrupted work.
+
+Dry runs and live runs use separate cached answers. A cached writer also needs its original branch to point to the recorded commit. If the branch or commit ID is missing or the branch has moved, the writer runs again.
 
 Before you diagnose an unexpected or empty result, call `WorkflowInspect({ runId })` (or run `npx -y maestro-workflows inspect <runId> --compact --cwd <cwd>`). It returns only failed nodes, their input previews, errors, tool failures, and relevant upstream outputs from the latest attempt. Pass `full: true` (CLI `--full`) for complete workflow arguments and recorded fields. To iterate from a failing node without re-running expensive upstream calls or mutating the original run, call `WorkflowReplay({ fromRunId, from: '<unique label or #index>', script })` (or run `npx -y maestro-workflows replay <runId> --from <label> [script.js]`). You can also inspect raw rows with `npx -y maestro-workflows show <runId> --cwd <cwd>`. Do not assume a cached result is non-empty.
 

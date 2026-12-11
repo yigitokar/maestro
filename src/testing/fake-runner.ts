@@ -39,6 +39,7 @@ export interface FakeRule {
 export type FakeHandler = (req: RunRequest, call: number) => FakeResponse | Promise<FakeResponse>;
 
 export class FakeRunner implements AgentRunner {
+  readonly dryRun = true;
   /** Every request seen, in arrival order. */
   readonly calls: RunRequest[] = [];
   active = 0;

@@ -3,11 +3,11 @@
 // and branch-moving git command runs under one per-repo mutex. Clean worktrees are removed on close,
 // dirty ones are kept for `gc`; writer hand-off is verified from git, never from the agent's word.
 
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { childGitEnv } from './git-env.js';
-import { MaestroError } from './types.js';
+import { type Entry, MaestroError } from './types.js';
 
 // ---------------------------------------------------------------------------------------------
 // git helper
@@ -188,6 +188,20 @@ function claimKey(branch: string): string {
   return branch.toLowerCase();
 }
 
+function matchesTip(cwd: string, branch: string, commitSha: string): boolean {
+  try {
+    const tip = execFileSync('git', ['show-ref', '--verify', '--hash', `refs/heads/${branch}`], {
+      cwd,
+      env: gitEnv(),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    return tip === commitSha;
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Isolation
 
@@ -201,6 +215,8 @@ export interface WorktreeLease {
 
 export interface CloseResult {
   branchName?: string;
+  /** The verified branch tip at hand-off. A branch name alone can point to another writer on resume. */
+  commitSha?: string;
   noHandoffReason?: string;
   dirty?: { path: string; diffStat: string };
 }
@@ -233,6 +249,8 @@ export class Isolation {
   private ctx?: Promise<Ctx>;
   /** lower-cased branch name → key that claimed it (spec Seviye 4: sibling writers never share a branch) */
   private readonly claims = new Map<string, { key: string; branch: string }>();
+  /** Previously successful branches whose recorded hand-off could not be verified. */
+  private readonly staleBranches = new Set<string>();
 
   constructor(opts: IsolationOptions) {
     this.opts = opts;
@@ -261,22 +279,41 @@ export class Isolation {
     return this.ctx;
   }
 
-  /**
-   * Claims the writer branch for `spec.key` without opening a worktree. The runtime calls this for a
-   * writer served from the journal, so a later sibling with the same label cannot `-B`-reset the
-   * cached writer's branch. Returns the branch and whether this call made a new claim.
-   */
+  /** Claim a new writer's branch before opening its worktree. */
   claim(spec: OpenSpec): { branch: string; claimed: boolean } {
-    const branch = branchNameFor(this.opts.runId, spec.label, spec.hash, spec.n);
+    return this.claimBranch(spec.key, branchNameFor(this.opts.runId, spec.label, spec.hash, spec.n));
+  }
+
+  /**
+   * Verify and reserve the hand-off synchronously, before other calls can claim it. The saved branch
+   * may use a previous label or a replay's source run ID. Old rows without a verified SHA must rerun.
+   */
+  claimCachedWriter({ key, result, writer }: Entry): boolean {
+    const branch =
+      result && typeof result === 'object' && 'branchName' in result ? result.branchName : undefined;
+    if (
+      typeof branch !== 'string' ||
+      writer?.branchName !== branch ||
+      !matchesTip(this.opts.repoDir, branch, writer.commitSha)
+    ) {
+      const stale = writer?.branchName ?? branch;
+      if (typeof stale === 'string') this.staleBranches.add(claimKey(stale));
+      return false;
+    }
+    this.claimBranch(key, branch);
+    return true;
+  }
+
+  private claimBranch(key: string, branch: string): { branch: string; claimed: boolean } {
     const owner = this.claims.get(claimKey(branch));
-    if (owner !== undefined && owner.key !== spec.key) {
+    if (owner !== undefined && owner.key !== key) {
       throw new MaestroError(
         `writer branch ${branch} collides with ${owner.branch} claimed by ${owner.key}; give writers distinct labels`,
         'duplicate_writer_branch',
       );
     }
     if (owner !== undefined) return { branch, claimed: false };
-    this.claims.set(claimKey(branch), { key: spec.key, branch });
+    this.claims.set(claimKey(branch), { key, branch });
     return { branch, claimed: true };
   }
 
@@ -291,8 +328,14 @@ export class Isolation {
       const wtPath = await withRepoLock(ctx.commonDir, async () => {
         const worktrees = await listWorktrees(ctx.toplevel);
         if (branch) {
-          await refuseCaseVariant(ctx, branch);
+          const tip = await existingBranchTip(ctx, branch);
           await this.freeBranch(ctx, worktrees, branch);
+          if (tip && tip !== baseSha && this.staleBranches.has(claimKey(branch))) {
+            // The branch could contain manual commits. Keep its tip reachable before -B resets it.
+            const saved = `refs/maestro/saved/${branch}/${tip}`;
+            await git(ctx.toplevel, ['update-ref', saved, tip]);
+            this.log(`saved previous tip of ${branch} at ${saved} before reset`);
+          }
         }
         const base = branch ? branch.slice(branch.lastIndexOf('/') + 1) : readOnlyName(spec);
         const p = pickPath(ctx.root, base, worktrees);
@@ -377,20 +420,23 @@ async function rebaseHolds(wt: string, ref: string): Promise<boolean> {
   return false;
 }
 
-/** An existing ref differing only in case would be the same loose-ref file on APFS/NTFS: `-B` would reset it. */
-async function refuseCaseVariant(ctx: Ctx, branch: string): Promise<void> {
+/** Return the exact tip and refuse any case variant that `-B` could reset on APFS/NTFS. */
+async function existingBranchTip(ctx: Ctx, branch: string): Promise<string | undefined> {
   const prefix = `refs/heads/${branch.slice(0, branch.lastIndexOf('/') + 1)}`;
-  const out = await git(ctx.toplevel, ['for-each-ref', '--format=%(refname)', prefix]);
+  const out = await git(ctx.toplevel, ['for-each-ref', '--format=%(refname) %(objectname)', prefix]);
   const want = `refs/heads/${branch}`;
+  let tip: string | undefined;
   for (const line of out.split('\n')) {
-    const r = line.trim();
-    if (r !== '' && r !== want && claimKey(r) === claimKey(want)) {
+    const [r, sha] = line.split(' ');
+    if (r === want) tip = sha;
+    else if (r && claimKey(r) === claimKey(want)) {
       throw new MaestroError(
         `writer branch ${branch} collides with existing ${r.slice('refs/heads/'.length)} (refs differ only in case)`,
         'duplicate_writer_branch',
       );
     }
   }
+  return tip;
 }
 
 /** Undo a `worktree add` whose follow-up setup failed (caller holds the mutex); never throws. */
@@ -473,25 +519,20 @@ class Lease implements WorktreeLease {
       status = [];
     }
     const dirty = status.length > 0 || statusError !== undefined;
-    const res: CloseResult = {};
+    let res: CloseResult = {};
 
     if (this.writer) {
       // spec 3.6 exit verification: expected branch, clean, >= 1 commit past base. Evidence comes from
       // git; any git failure here means "no proof", never a crash that skips the cleanup below.
-      let why: string | undefined;
-      if (!agentOk) why = 'agent did not finish ok';
+      if (!agentOk) res.noHandoffReason = 'agent did not finish ok';
       else {
         try {
-          why = await this.verify(dirty);
+          res = await this.verify(dirty);
         } catch (err) {
-          why = `exit verification failed: ${err instanceof Error ? err.message : String(err)}`;
+          res.noHandoffReason = `exit verification failed: ${err instanceof Error ? err.message : String(err)}`;
         }
       }
-      if (why === undefined) res.branchName = this.branch;
-      else {
-        res.noHandoffReason = why;
-        this.log(`no handoff: ${why}`);
-      }
+      if (res.noHandoffReason) this.log(`no handoff: ${res.noHandoffReason}`);
     }
 
     if (dirty) {
@@ -521,20 +562,22 @@ class Lease implements WorktreeLease {
     return res;
   }
 
-  /** undefined when the hand-off is proven, else the reason. */
-  private async verify(dirty: boolean): Promise<string | undefined> {
+  private async verify(dirty: boolean): Promise<CloseResult> {
     const wt = this.path;
     // symbolic-ref instead of `rev-parse --abbrev-ref`: same check, but unambiguous when a tag shares
     // the branch name, and it also works on an unborn branch (`checkout --orphan`).
     const head = (await git(wt, ['symbolic-ref', '-q', 'HEAD']).catch(() => '')).trim();
     if (head !== `refs/heads/${this.branch}`) {
       const shown = head === '' ? 'detached' : head.replace(/^refs\/heads\//, '');
-      return `HEAD is ${shown}, expected ${this.branch}`;
+      return { noHandoffReason: `HEAD is ${shown}, expected ${this.branch}` };
     }
-    if (dirty) return 'worktree is dirty (uncommitted changes)';
-    const count = Number((await git(wt, ['rev-list', '--count', 'HEAD', `^${this.baseSha}`])).trim());
-    if (!(count >= 1)) return `no commit on ${this.branch} past base ${this.baseSha.slice(0, 12)}`;
-    return undefined;
+    if (dirty) return { noHandoffReason: 'worktree is dirty (uncommitted changes)' };
+    // HEAD itself is the first result exactly when it is not reachable from the recorded base.
+    const commitSha = (await git(wt, ['rev-list', '-1', 'HEAD', `^${this.baseSha}`])).trim();
+    if (!commitSha) {
+      return { noHandoffReason: `no commit on ${this.branch} past base ${this.baseSha.slice(0, 12)}` };
+    }
+    return { branchName: this.branch, commitSha };
   }
 }
 
