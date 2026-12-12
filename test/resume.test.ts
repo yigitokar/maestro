@@ -60,6 +60,7 @@ return { a, b, args };`;
     expect(readdirSync(runDir).sort()).toEqual([
       'args.json',
       'blobs',
+      'calls.json',
       'events.jsonl',
       'journal.jsonl',
       'outcome.json',
@@ -107,6 +108,7 @@ return { a, b, args };`;
     const first = start(dir, { script, runner: new FakeRunner(), model: 'model-a', runId: 'cfg' });
     await first.handle.promise;
     expect(JSON.parse(readFileSync(path.join(first.handle.runDir, 'run.json'), 'utf8'))).toEqual({
+      attemptId: expect.any(String),
       model: 'model-a',
       runner: 'FakeRunner',
       dryRun: true,

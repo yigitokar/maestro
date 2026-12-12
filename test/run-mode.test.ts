@@ -48,9 +48,15 @@ describe('dry-run and live journals', () => {
       const { cwd, first, other, otherCalls } = await fixture(dry);
       const snapshot = () =>
         Promise.all(
-          ['script.js', 'args.json', 'run.json', 'journal.jsonl', 'events.jsonl', 'outcome.json'].map(
-            (file) => readFile(path.join(first.runDir, file), 'utf8'),
-          ),
+          [
+            'script.js',
+            'args.json',
+            'run.json',
+            'calls.json',
+            'journal.jsonl',
+            'events.jsonl',
+            'outcome.json',
+          ].map((file) => readFile(path.join(first.runDir, file), 'utf8')),
         );
       const before = await snapshot();
       const resume = run({
