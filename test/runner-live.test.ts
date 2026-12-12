@@ -158,6 +158,7 @@ describe('Anthropic live control', () => {
     expect(await f.runner.run(f.req)).toMatchObject({ status: 'ok', result: 'done' });
     expect(tool.run).toHaveBeenCalledOnce();
     expect(f.bodies).toHaveLength(2);
+    expect(f.progress).toContainEqual({ activity: 'model', summary: 'Waiting for model response', turns: 1 });
   });
 
   it('keeps completed tools and follow-ups through a transient request retry', async () => {
@@ -291,6 +292,30 @@ describe('Anthropic live control', () => {
     expect(await f.runner.run(f.req)).toMatchObject({ status: 'ok', result: { answer: 'new label' } });
     await before;
     await expect(during).rejects.toThrow('before the follow-up could be delivered');
+  });
+
+  it('delivers steering on a transient formatting retry without reopening the tool loop', async () => {
+    let delivery!: Promise<void>;
+    const f = fixture([
+      () => reply([text('findings')]),
+      () => {
+        delivery = f.send('Adjust the label.');
+        return new Response('busy', { status: 503 });
+      },
+      () => reply([text('{"answer":"updated"}')]),
+    ]);
+    f.req.schema = { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] };
+    expect(await f.runner.run(f.req)).toMatchObject({
+      status: 'ok',
+      result: { answer: 'updated' },
+      turns: 2,
+    });
+    await delivery;
+    expect(f.bodies[2].messages).toEqual([
+      ...f.bodies[1].messages,
+      { role: 'user', content: 'Adjust the label.' },
+    ]);
+    expect(f.bodies[2].output_config).toEqual(f.bodies[1].output_config);
   });
 
   it('rejects a pending message on API failure and never exposes reasoning as progress', async () => {

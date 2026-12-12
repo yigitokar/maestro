@@ -206,6 +206,8 @@ export interface RunResult {
 export interface AgentRunner {
   /** Mark simulated runs so they cannot share saved answers with live runs. */
   readonly dryRun?: boolean;
+  /** Largest output token limit on one request, including retries. Used to report budget overrun. */
+  readonly maxRequestTokens?: number;
   run(req: RunRequest): Promise<RunResult>;
 }
 
@@ -302,6 +304,7 @@ export class MaestroError extends Error {
       | 'determinism'
       | 'nested_workflow'
       | 'run_stopped'
+      | 'run_busy'
       | 'run_mode_mismatch'
       | 'journal_unwritable'
       | 'duplicate_writer_branch',

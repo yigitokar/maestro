@@ -4,8 +4,9 @@
 // original run directory completely untouched for diffing and audit.
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, open } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { type RecordedCall, readCallOrder } from './call-order.js';
 import { type EventLogLine, readEventLines } from './event-log.js';
 import { blobFileName, readEntries, resolveBlobFile } from './journal.js';
 import type { Entry } from './types.js';
@@ -20,18 +21,15 @@ export interface ReplaySpec {
   from?: string;
 }
 
-export interface TimelineNode {
+export interface TimelineNode extends RecordedCall {
   pos: number;
-  id: number;
-  key: string;
-  label?: string;
-  phase?: string;
-  group?: string;
 }
 
 export interface ReplaySeed {
   sourceRunId: string;
   sourceRunDir: string;
+  /** Targeted forks remember the selected attempt. null denotes a legacy source. */
+  sourceAttemptId?: string | null;
   from?: string;
   /** Matched target node when `from` was specified. */
   target?: TimelineNode;
@@ -42,7 +40,7 @@ export interface ReplaySeed {
 }
 
 /**
- * Reconstructs the ordered agent execution sequence of the source run's latest attempt.
+ * Best-effort timeline for display and untargeted forks. Never use this to decide a replay cut.
  * Prefers `events.jsonl` (exact last-attempt call order including cache hits), falling back
  * to deduplicated `journal.jsonl` rows when no event log exists.
  */
@@ -152,21 +150,25 @@ export async function prepareReplaySeed(
   if (!existsSync(sourceRunDir)) {
     throw new Error(`no run ${sourceRunId} under ${path.dirname(sourceRunDir)}`);
   }
-  const [rows, { lines: events }] = await Promise.all([
-    readEntries(sourceRunDir).catch(() => [] as Entry[]),
-    readEventLines(sourceRunDir),
-  ]);
+  const trimmedFrom = from?.trim();
+  // A completed order is published after the last append. Reading rows first could
+  // combine an earlier journal snapshot with a just-finished resume's new order.
+  const order = trimmedFrom ? await readCallOrder(sourceRunDir) : undefined;
+  const rows = order
+    ? await readEntries(sourceRunDir)
+    : await readEntries(sourceRunDir).catch(() => [] as Entry[]);
+  const timeline = order
+    ? order.calls.map((call, pos) => ({ ...call, pos }))
+    : buildTimeline(rows, (await readEventLines(sourceRunDir)).lines);
 
   const latestOk = new Map<string, Entry>();
   for (const row of rows) {
     if (row.status === 'ok') latestOk.set(row.key, row);
   }
 
-  const timeline = buildTimeline(rows, events);
   let cutPos = timeline.length;
   let target: TimelineNode | undefined;
-  const trimmedFrom = from?.trim();
-  if (trimmedFrom !== undefined && trimmedFrom !== '') {
+  if (trimmedFrom) {
     target = resolveReplayTarget(timeline, trimmedFrom);
     if (!target) {
       throw new Error(
@@ -190,22 +192,26 @@ export async function prepareReplaySeed(
   return {
     sourceRunId,
     sourceRunDir,
-    ...(trimmedFrom ? { from: trimmedFrom } : {}),
+    ...(order ? { from: trimmedFrom, sourceAttemptId: order.attemptId } : {}),
     ...(target ? { target } : {}),
     seededRows,
     invalidatedCount: Math.max(0, timeline.length - cutPos),
   };
 }
 
-/**
- * Materializes the forked upstream cache into `targetRunDir` (`journal.jsonl` + referenced blobs)
- * before `Journal.open(targetRunDir)` runs. Does not touch `seed.sourceRunDir`.
- */
-export async function writeReplaySeed(targetRunDir: string, seed: ReplaySeed): Promise<void> {
-  const srcBlobs = path.join(seed.sourceRunDir, 'blobs');
-  const dstBlobs = path.join(targetRunDir, 'blobs');
-  await mkdir(dstBlobs, { recursive: true });
+// A resume replaces run.json before changing its script, args or cached results. Check
+// the version again after reading those inputs so a cut never spans two attempts.
+async function assertReplaySource(seed: ReplaySeed): Promise<void> {
+  if (seed.sourceAttemptId === undefined) return;
+  const meta = JSON.parse(await readFile(path.join(seed.sourceRunDir, 'run.json'), 'utf8'));
+  const current = 'attemptId' in meta ? meta.attemptId : null;
+  if (current !== seed.sourceAttemptId) {
+    throw new Error('replay: source run changed during replay. Wait for it to finish and retry.');
+  }
+}
 
+async function stageReplayBlobs(dstBlobs: string, seed: ReplaySeed): Promise<void> {
+  const srcBlobs = path.join(seed.sourceRunDir, 'blobs');
   for (const row of seed.seededRows) {
     if (row.blob === true) {
       const src = resolveBlobFile(srcBlobs, row.key, '.json');
@@ -220,8 +226,39 @@ export async function writeReplaySeed(targetRunDir: string, seed: ReplaySeed): P
       }
     }
   }
+}
 
-  if (seed.seededRows.length === 0) return;
+/**
+ * Copy all source data before reserving the fork. If a resume changed the source
+ * while copying large blobs, the caller can retry with the same target ID.
+ */
+export async function writeReplaySeed(
+  targetRunDir: string,
+  seed: ReplaySeed,
+  reserveTarget?: () => Promise<void>,
+): Promise<void> {
+  const dstBlobs = path.join(targetRunDir, 'blobs');
+  let staged: string | undefined;
+  try {
+    if (seed.seededRows.some((row) => row.blob || row.traceBlob)) {
+      const parent = path.dirname(targetRunDir);
+      await mkdir(parent, { recursive: true });
+      staged = await mkdtemp(path.join(parent, '.replay-'));
+      await stageReplayBlobs(staged, seed);
+    }
+    await assertReplaySource(seed);
+    await reserveTarget?.();
+    await mkdir(dstBlobs, { recursive: true });
+    if (staged) {
+      for (const file of await readdir(staged)) {
+        await rename(path.join(staged, file), path.join(dstBlobs, file));
+      }
+    }
+  } finally {
+    if (staged) await rm(staged, { recursive: true, force: true });
+  }
+
+  if (!seed.seededRows.length) return;
   const lines = seed.seededRows.map((row) =>
     JSON.stringify({ ...row, cachedFrom: row.cachedFrom ?? seed.sourceRunId }),
   );

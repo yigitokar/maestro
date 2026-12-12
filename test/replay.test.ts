@@ -1,12 +1,14 @@
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { RecordedCall } from '../src/call-order.js';
 import { main } from '../src/cli.js';
 import { inspectRun } from '../src/inspect.js';
 import { readEntries } from '../src/journal.js';
-import { resolveReplayTarget } from '../src/replay.js';
+import { prepareReplaySeed, resolveReplayTarget } from '../src/replay.js';
 import { FakeRunner } from '../src/testing/fake-runner.js';
 import { LIMITS, type WorkflowEvent } from '../src/types.js';
 import { replay, run } from '../src/workflow.js';
@@ -238,5 +240,177 @@ return { len: big.text.length, end };`;
     expect(listing.stdout).toMatch(/3 agents \(3 ok\) +150 in, 300 out/);
     const parsed = JSON.parse(r2.stdout);
     expect(parsed.report).toContain('refined:');
+  });
+});
+
+describe('targeted replay order', () => {
+  it('uses the latest cache-only call order and labels even when the event log is stale or missing', async () => {
+    const cwd = await tmp();
+    const runner = new FakeRunner((req) => ({ result: `cached ${req.prompt}` }));
+    const script = `export const meta = { name: 'order', description: 'd' };
+const out = [];
+for (const step of args.steps) out.push(await agent(step, { label: args.prefix + step }));
+return out;`;
+    const source = run({ cwd, runner, script, args: { steps: ['search', 'summarize'], prefix: 'old-' } });
+    await source.promise;
+    const events = path.join(source.runDir, 'events.jsonl');
+    const oldEvents = await readFile(events);
+    const config = path.join(source.runDir, 'run.json');
+    const previous = JSON.parse(await readFile(config, 'utf8'));
+    const resumed = run({
+      cwd,
+      runner,
+      resumeFromRunId: source.runId,
+      args: { steps: ['summarize', 'search'], prefix: 'new-' },
+    });
+    await resumed.promise;
+    expect(runner.liveCalls).toBe(2);
+    expect((await readEntries(source.runDir)).map((row) => row.label)).toEqual([
+      'old-search',
+      'old-summarize',
+    ]);
+    const current = JSON.parse(await readFile(config, 'utf8'));
+    expect(current.attemptId).toBeTruthy();
+    expect(current.attemptId).not.toBe(previous.attemptId);
+    await writeFile(events, oldEvents);
+    expect((await prepareReplaySeed(source.runDir, source.runId, 'new-search')).target?.id).toBe(1);
+    await rm(events);
+    const fresh = new FakeRunner((req) => ({ result: `live ${req.prompt}` }));
+    const fork = replay({ cwd, runner: fresh, fromRunId: source.runId, from: '#1' });
+    expect(await fork.promise).toEqual(['cached summarize', 'live search']);
+    expect(fresh.liveCalls).toBe(1);
+  });
+
+  it('keeps targeted replay usable when a JS workflow passes a null label', async () => {
+    const cwd = await tmp();
+    const script = `export const meta = { name: 'labels', description: 'd' };
+await agent('first', { label: args.label });
+return agent('second', { label: 'end' });`;
+    const source = run({ cwd, script, runner: new FakeRunner(), args: { label: null } });
+    await source.promise;
+    const runner = new FakeRunner();
+    await replay({ cwd, runner, fromRunId: source.runId, from: 'end' }).promise;
+    expect(runner.calls.map((req) => req.prompt)).toEqual(['second']);
+  });
+
+  it('uses invocation order for parallel calls that finish in reverse order', async () => {
+    const cwd = await tmp();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const runner = new FakeRunner(async (req) => {
+      if (req.prompt === 'first') await gate;
+      return { result: req.prompt };
+    });
+    const source = run({
+      cwd,
+      runner,
+      concurrency: 2,
+      script: `export const meta = { name: 'parallel-order', description: 'd' };
+return parallel([() => agent('first', { phase: 'One' }), () => agent('second', { phase: 'Two' })]);`,
+    });
+    source.events.on('agent_end', release);
+    await source.promise;
+    expect((await readEntries(source.runDir)).map((row) => row.index)).toEqual([1, 0]);
+    await rm(path.join(source.runDir, 'events.jsonl'));
+    const seed = await prepareReplaySeed(source.runDir, source.runId, 'phase:Two');
+    expect(seed.seededRows.map((row) => row.index)).toEqual([0]);
+  });
+
+  it('rejects a previous record while a resume is running and records the stopped attempt', async () => {
+    const cwd = await tmp();
+    const runner = new FakeRunner();
+    const source = run({ cwd, runner, script: THREE_PHASE_SCRIPT });
+    await source.promise;
+    const resume = run({
+      cwd,
+      runner,
+      resumeFromRunId: source.runId,
+      script: `export const meta = { name: 'waiting', description: 'd' };
+await agent('read repo', { label: 'new-start' });
+await new Promise(() => {});`,
+    });
+    await once(resume.events, 'agent_start');
+    const read = () => prepareReplaySeed(source.runDir, source.runId, '#0');
+    try {
+      await expect(read()).rejects.toThrow(/call order/);
+    } finally {
+      resume.stop();
+      await expect(resume.promise).rejects.toMatchObject({ code: 'run_stopped' });
+    }
+    expect((await read()).target?.label).toBe('new-start');
+  });
+
+  it('rejects stale, truncated or missing records before forking, even with a complete event log', async () => {
+    const cwd = await tmp();
+    const runner = new FakeRunner();
+    const source = run({ cwd, runner, script: THREE_PHASE_SCRIPT });
+    await source.promise;
+    const file = path.join(source.runDir, 'calls.json');
+    const record = JSON.parse(await readFile(file, 'utf8'));
+    for (const bad of [
+      { ...record, attemptId: 'previous' },
+      { ...record, calls: record.calls.slice(0, -1) },
+      { ...record, calls: [...record.calls].reverse() },
+      { ...record, calls: record.calls.map((call: RecordedCall) => ({ ...call, key: record.calls[0].key })) },
+    ]) {
+      await writeFile(file, JSON.stringify(bad));
+      await expect(prepareReplaySeed(source.runDir, source.runId, '#1')).rejects.toThrow(/call order/);
+    }
+    await writeFile(file, '{"attemptId":');
+    await expect(prepareReplaySeed(source.runDir, source.runId, '#1')).rejects.toThrow(/call order/);
+    await rm(file);
+    const fork = replay({ cwd, runner, fromRunId: source.runId, from: '#1' });
+    await expect(fork.promise).rejects.toThrow(/call order/);
+    expect(existsSync(fork.runDir)).toBe(false);
+    await replay({ cwd, runner, fromRunId: source.runId }).promise;
+    expect(runner.liveCalls).toBe(3);
+    await writeFile(file, JSON.stringify(record));
+    await rm(path.join(source.runDir, 'run.json'));
+    await expect(prepareReplaySeed(source.runDir, source.runId, '#1')).rejects.toThrow(/call order/);
+  });
+
+  it('allows a failed publication to be repaired by resuming without repeating successful calls', async () => {
+    const cwd = await tmp();
+    const runner = new FakeRunner();
+    const source = run({ cwd, runner, script: THREE_PHASE_SCRIPT });
+    const result = await source.promise;
+    const file = path.join(source.runDir, 'calls.json');
+    await rm(file);
+    await mkdir(file);
+    const resume = () => run({ cwd, runner, resumeFromRunId: source.runId }).promise;
+    expect(await resume()).toEqual(result);
+    await expect(prepareReplaySeed(source.runDir, source.runId, '#1')).rejects.toThrow(/call order/);
+    await rm(file, { recursive: true });
+    expect(await resume()).toEqual(result);
+    expect((await prepareReplaySeed(source.runDir, source.runId, '#1')).target?.label).toBe('analyze');
+    expect(runner.liveCalls).toBe(3);
+  });
+
+  it('accepts a complete legacy attempt but rejects incomplete logs and journal-only guesses', async () => {
+    const cwd = await tmp();
+    const source = run({ cwd, runner: new FakeRunner(), script: THREE_PHASE_SCRIPT });
+    await source.promise;
+    const config = path.join(source.runDir, 'run.json');
+    const legacy = JSON.parse(await readFile(config, 'utf8'));
+    delete legacy.attemptId;
+    await writeFile(config, JSON.stringify(legacy));
+    await rm(path.join(source.runDir, 'calls.json'));
+    const read = () => prepareReplaySeed(source.runDir, source.runId, '#1');
+    expect((await read()).target?.label).toBe('analyze');
+    const events = path.join(source.runDir, 'events.jsonl');
+    const lines = (await readFile(events, 'utf8')).trimEnd().split('\n');
+    for (const incomplete of [
+      lines.slice(0, -1),
+      lines.filter((line) => JSON.parse(line).type !== 'agent_end'),
+      [...lines, lines[0]],
+      [...lines, '{"type":"run_start",'],
+    ]) {
+      await writeFile(events, `${incomplete.join('\n')}\n`);
+      await expect(read()).rejects.toThrow(/call order/);
+    }
+    await rm(events);
+    await expect(read()).rejects.toThrow(/call order/);
   });
 });

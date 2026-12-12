@@ -12,10 +12,11 @@ Every run gets an id such as `20261025-150301-a1b2c3` and a directory `.maestro/
 |---|---|
 | `script.js` | The script as it ran. |
 | `args.json` | The arguments. |
-| `run.json` | The run's model, runner and `dryRun` flag. |
-| `journal.jsonl` | One line per `agent()` call: its key, status, result, token usage, trace and live message audit. `model` is the model ID the runner reported sending, which differs from the requested one when the runner has its own model setting; it is `null` when the runner could not name the model and absent when it reported nothing. Failed and skipped calls also store `failureInput` with the full prompt, options, tool names and the model: the reported ID, else the requested one. |
+| `run.json` | The run's model, runner, `dryRun` flag and latest `attemptId`. |
+| `calls.json` | The attempt ID, call count and ordered list of agent IDs, cache keys, labels, phases and groups. Includes cache hits. |
+| `journal.jsonl` | Each executed call adds a line with its key, status, result, token usage, trace and live message audit. Cache hits reuse existing lines. `model` is the model ID the runner reported sending, which differs from the requested one when the runner has its own model setting; it is `null` when the runner could not name the model and absent when it reported nothing. Failed and skipped calls also store `failureInput` with the full prompt, options, tool names and the model: the reported ID, else the requested one. |
 | `blobs/` | Results, traces and failure inputs larger than 64 KB, one file each. A row with `failureInputBlob: true` stores its input in `blobs/<key>.input.json`. |
-| `events.jsonl` | Timestamped events used for the timeline, replay order and checks on older runs. `maestro eval` prices a live call using the model on its `agent_end` event. |
+| `events.jsonl` | Timestamped events used for the timeline and compatibility checks on older runs. `maestro eval` prices a live call using the model on its `agent_end` event. |
 | `outcome.json` | The final result or error, written when the run ends. |
 
 Add `.maestro/` to your `.gitignore`.
@@ -27,6 +28,8 @@ maestro run review.js --resume <runId>
 ```
 
 Resume runs the script again from the top. Maestro looks up each `agent()` call by its prompt, its options (without `label` and `phase`) and how many times the same call has occurred. A matching `ok` result is eligible for reuse.
+
+Only one attempt can write to a local run directory at a time. If a resume reports that the run is already running, wait for the active attempt to finish or stop it first. Maestro releases the `.writer/` lock after the outcome and event log close. A later attempt can reclaim a lock left by a process that has exited. Keep the run directory on one host because ownership is checked against local process IDs.
 
 **Keep the original execution mode.** Include `--dry-run` when resuming or replaying a dry run. To switch between dry and live execution, start a new run. Maestro rejects a mode change before starting agents or modifying the saved run. For older runs, it checks the recorded runner, earlier attempts and the sources of replayed answers. Start a new run if the old journal mixes modes or its origin can't be verified.
 
@@ -55,6 +58,14 @@ maestro replay <runId> --from <node> [edited.js]
 ```
 
 Unlike `--resume` (which mutates `<runId>` in place and reuses any unchanged `ok` call), `replay` creates a **new** `runId` seeded only with the upstream `ok` cache entries that ran before `<node>` (selected by unique label, unique key prefix, `#index` or `index`, or `phase:<title>` for the first node in that phase). `<node>` and everything after it execute live even when their prompts have not changed, and the original run stays untouched so both runs can be inspected or diffed side by side.
+
+Maestro numbers calls from zero in the order the script invokes them, even when parallel agents finish in a different order. If a resume calls `summarize` and then `search`, both from cache, `--from '#1'` reruns `search`. The order of earlier journal entries does not affect that choice.
+
+Every start or resume writes a fresh `attemptId` to `run.json`. Maestro publishes `calls.json` once all agents settle. If the file is missing, incomplete or belongs to a different attempt, `--from` stops before creating a fork. Wait for the source run to finish or resume it in the same mode to rebuild the record. Replaying without `--from` does not require this file.
+
+If another attempt starts while a targeted replay is reading the source files, Maestro checks the attempt ID again before starting any agents. Retry the replay once the source run has finished.
+
+For runs saved before attempt IDs, `--from` requires a complete final attempt in `events.jsonl` with matching agent starts and ends. If the log is unavailable, resume the run first.
 
 ## Agent statuses
 

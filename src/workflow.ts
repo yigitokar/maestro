@@ -3,18 +3,21 @@
 // isolation per run. Agent-level failures become null rows, script-level failures reject (null/throw table).
 
 import { randomBytes } from 'node:crypto';
-import { EventEmitter } from 'node:events';
+import type { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AgentControl } from './agent-control.js';
+import { writeAtomicJson } from './atomic-json.js';
 import { Budget, type BudgetLease } from './budget.js';
+import type { RecordedCall } from './call-order.js';
 import { EMPTY_TOOL_REGISTRY, loadCustomTools, type ToolRegistry } from './custom-tools.js';
-import { EVENT_LOG_PROMPT_CHARS, EventLog, readEventLines } from './event-log.js';
+import { EVENT_LOG_PROMPT_CHARS, readEventLines } from './event-log.js';
 import { Isolation, type WorktreeLease } from './isolation.js';
-import { hashCall, Journal, makeKey, Occurrences, readEntries } from './journal.js';
+import { hashCall, Journal, makeKey, readEntries } from './journal.js';
 import { prepareReplaySeed, type ReplaySeed, type ReplaySpec, writeReplaySeed } from './replay.js';
-import { AnthropicRunner, systemPrompt } from './runner.js';
+import { RunContext } from './run-context.js';
+import { acquireRunWriter } from './run-writer.js';
+import { AnthropicRunner } from './runner.js';
 import {
   type HostHooks,
   KNOWN_META_KEYS,
@@ -24,6 +27,7 @@ import {
   unknownMetaKeys,
 } from './runtime.js';
 import { defaultConcurrency, Scheduler } from './scheduler.js';
+import { systemPrompt } from './system-prompt.js';
 import { buildTools } from './tools.js';
 import type {
   AgentMessageReceipt,
@@ -35,7 +39,6 @@ import type {
   RunResult,
   ToolDef,
   Usage,
-  WorkflowEvent,
   WorkflowMeta,
 } from './types.js';
 import { DEFAULT_MODEL, MaestroError } from './types.js';
@@ -78,7 +81,7 @@ export interface RunOptions {
 
 export interface RunHandle {
   runId: string;
-  /** <stateDir>/runs/<runId>/ holding script.js, args.json, run.json, journal.jsonl, events.jsonl, blobs/. */
+  /** <stateDir>/runs/<runId>/ holding script.js, args.json, run.json, calls.json, journal.jsonl, events.jsonl, blobs/. */
   runDir: string;
   /** The script's return value; rejects on setup error, script throw or stop(). */
   promise: Promise<unknown>;
@@ -109,8 +112,7 @@ interface LiveAgent {
   tools: ToolDef[];
   hash: string;
   n: number;
-  key: string;
-  id: number;
+  call: RecordedCall;
   lease: BudgetLease;
 }
 
@@ -216,53 +218,19 @@ export function run(opts: RunOptions): RunHandle {
   const runDir = path.join(stateDir, 'runs', runId);
   const workflowsDir = path.resolve(cwd, opts.workflowsDir ?? path.join(stateDir, 'workflows'));
   const toolsDir = path.resolve(cwd, opts.toolsDir ?? path.join(stateDir, 'tools'));
-  const events = new EventEmitter();
-  events.setMaxListeners(0);
-
-  let stopped = false;
-  let stopReason: string | undefined;
-  let settled = false;
-  let interruptScript!: () => void;
-  const interrupted = new Promise<void>((resolve) => {
-    interruptScript = resolve;
-  });
-  let finished = false;
-  /** First journal append failure: the run fails with it (spec 3.1, a half-recorded run is unacceptable). */
-  let fatal: unknown;
-  /** Aborted by stop() and when the script settles with agents still in flight. */
-  const runController = new AbortController();
-  const inflight = new Set<Promise<unknown>>();
-  const skipControllers = new Map<number, AbortController>();
-  const controls = new Map<number, AgentControl>();
-  let nextId = 0;
-  /** Usage of every live model turn of this run (journal hits excluded), for the run-end cache line. */
-  const liveUsage: Usage = { input_tokens: 0, output_tokens: 0 };
+  const ctx = new RunContext(runId);
+  const { events, eventLog, emit, log: emitLog } = ctx;
 
   let journal: Journal | undefined;
   let runOpened = false;
+  let releaseWriter: (() => Promise<void>) | undefined;
   let budget: Budget | undefined;
   let scheduler: Scheduler | undefined;
   let isolation: Isolation | undefined;
   let customTools: ToolRegistry = EMPTY_TOOL_REGISTRY;
-  const occurrences = new Occurrences();
   let runner: AgentRunner | undefined;
   const model = opts.model ?? DEFAULT_MODEL;
   const startedAt = Date.now();
-  // Timestamps for `maestro viz`; audit-only, so a write failure is a log line, never a failed run.
-  const eventLog = new EventLog((m) => emitLog(m));
-
-  const emit = (ev: WorkflowEvent): void => {
-    if (settled) return;
-    eventLog.record(ev);
-    try {
-      events.emit('event', ev);
-      events.emit(ev.type, ev);
-    } catch {
-      // A throwing listener must not break the run.
-    }
-  };
-  const emitLog = (message: string, group?: string): void =>
-    emit(withDefined({ type: 'log', runId, message, group }));
   const warnUnknownMetaKeys = (meta: WorkflowMeta, group?: string): void => {
     const extra = unknownMetaKeys(meta);
     if (extra.length > 0) {
@@ -273,23 +241,13 @@ export function run(opts: RunOptions): RunHandle {
       );
     }
   };
-  const stopError = () =>
-    new MaestroError(`run ${runId} stopped${stopReason ? `: ${stopReason}` : ''}`, 'run_stopped');
-
-  /** Waits until every in-flight agent call has appended its row (also calls started meanwhile). */
-  async function drain(): Promise<void> {
-    while (inflight.size > 0) await Promise.allSettled([...inflight]);
-  }
-
   // ---------------------------------------------------------------------------------------------------
   // agent(): data flow steps 1-7
 
   function agentHook(frame: Frame, prompt: string, agentOpts?: AgentOpts): Promise<unknown> {
     // Steps 1-4 are synchronous on purpose: 16 simultaneous calls must all see each other's budget
     // reservation (spec 3.5), and n must follow script call order, not timing (spec 3.1).
-    if (fatal !== undefined) throw fatal;
-    if (stopped || finished)
-      throw stopped ? stopError() : new MaestroError('run has finished', 'run_stopped');
+    ctx.assertRunning();
     // Snapshot the opts: the agent behind key hash(p, o) runs with exactly that o, even if the script
     // mutates or reuses its opts object after the call (spec 3.1, no silent wrong cache).
     const o = snapshotOpts(agentOpts);
@@ -299,7 +257,7 @@ export function run(opts: RunOptions): RunHandle {
     const tools = buildTools(o.tools, o.isolation === 'worktree', customTools);
     const writer = tools.some((t) => t.write);
     const hash = hashCall(prompt, o);
-    const n = occurrences.next(hash);
+    const n = ctx.occurrences.next(hash);
     const key = makeKey(hash, n);
 
     let hit = journal!.get(key);
@@ -309,6 +267,9 @@ export function run(opts: RunOptions): RunHandle {
       emitLog(`agent ${o.label ?? key}: cached writer commit cannot be verified, rerunning`, frame.group);
       hit = undefined;
     }
+    // Step 2: hits skip the cap, budget, worktree and slot. Both paths record the call
+    // synchronously, before agent_start is emitted or parallel work can finish.
+    const fields = withDefined({ key, label: o.label, phase: o.phase ?? frame.phase, group: frame.group });
     if (hit) {
       if (hit.messages?.some((message) => message.status === 'delivered')) {
         emitLog(
@@ -316,57 +277,31 @@ export function run(opts: RunOptions): RunHandle {
           frame.group,
         );
       }
-      // Step 2: cache hit. No cap, no budget, no worktree, no slot.
-      const id = nextId++;
-      const base = eventBase(frame, id, key, o);
-      emit({ type: 'agent_start', ...base });
-      recordPrompt(id, prompt, o, tools);
-      emit({ type: 'agent_end', ...base, status: 'ok', cached: true, usage: hit.usage });
+      const call = ctx.recordCall(fields);
+      emit({ type: 'agent_start', runId, ...call });
+      recordPrompt(call.id, prompt, o, tools);
+      emit({ type: 'agent_end', runId, ...call, status: 'ok', cached: true, usage: hit.usage });
       return Promise.resolve(copyValue(hit.result));
     }
 
-    // Step 3: lifetime cap, then the entry reservation; both throw into the script. The cap is checked
-    // first (J-23) but only consumed once the budget admits the call: a refused call is not an agent.
+    // Step 3: the cap is checked first but only consumed once the budget admits the call.
     if (scheduler!.admitted() >= scheduler!.maxAgents) scheduler!.admit(); // throws agent_cap
     const lease = budget!.enter();
     scheduler!.admit();
-    const id = nextId++;
-    const p = liveAgent({ frame, prompt, opts: o, tools, hash, n, key, id, lease });
-    inflight.add(p);
-    const forget = () => inflight.delete(p);
-    p.then(forget, forget);
-    return p;
+    const call = ctx.recordCall(fields);
+    return ctx.track(liveAgent({ frame, prompt, opts: o, tools, hash, n, call, lease }));
   }
 
   async function liveAgent(a: LiveAgent): Promise<unknown> {
-    const { frame, opts: o, lease, id, key } = a;
+    const { frame, opts: o, lease, call } = a;
+    const { id, key } = call;
     const writer = a.tools.some((t) => t.write);
     const isolated = o.isolation === 'worktree';
-    const skipController = new AbortController();
-    skipControllers.set(id, skipController);
-    const signal = AbortSignal.any([lease.signal, runController.signal, skipController.signal]);
-    const base = eventBase(frame, id, key, o);
-    const control = new AgentControl(
-      { id, label: o.label, phase: o.phase ?? frame.phase, group: frame.group },
-      signal,
-      (agent) => emit({ type: 'agent_status', runId, agent }),
-      (message) => emit({ type: 'agent_message', runId, agentId: id, message }),
-    );
-    controls.set(id, control);
+    const base = { runId, ...call };
+    const { control, signal, abortText } = ctx.register(call, lease.signal);
     emit({ type: 'agent_start', ...base });
     emit({ type: 'agent_status', runId, agent: control.snapshot() });
     recordPrompt(id, a.prompt, o, a.tools);
-
-    const abortText = (): string =>
-      lease.signal.aborted
-        ? 'budget exceeded while running'
-        : skipController.signal.aborted
-          ? 'skipped by user'
-          : fatal !== undefined
-            ? `run failed: ${errorText(fatal)}`
-            : stopped
-              ? `run stopped${stopReason ? `: ${stopReason}` : ''}`
-              : 'run finished';
 
     const turnUsage: Usage = { input_tokens: 0, output_tokens: 0 };
     let res: RunResult | undefined;
@@ -377,20 +312,19 @@ export function run(opts: RunOptions): RunHandle {
     let worktree: Entry['worktree'];
     let handoff: Entry['writer'];
     let wt: WorktreeLease | undefined;
-    try {
-      // Step 4: worktree under the isolation mutex; no slot is held meanwhile (spec 3.4).
-      if (isolated && !signal.aborted) {
-        try {
-          wt = await getIsolation().open({ key, label: o.label, hash: a.hash, n: a.n, writer });
-        } catch (e) {
-          lease.release(false);
-          skipControllers.delete(id);
-          await control.finish();
-          controls.delete(id);
-          emit({ type: 'agent_end', ...base, status: 'null', cached: false, usage: turnUsage });
-          throw e;
-        }
+    // Step 4: worktree under the isolation mutex; no slot is held meanwhile (spec 3.4).
+    if (isolated && !signal.aborted) {
+      try {
+        wt = await getIsolation().open({ key, label: o.label, hash: a.hash, n: a.n, writer });
+      } catch (e) {
+        // Setup errors throw into the script. Publish the final status before agent_end.
+        lease.release(false);
+        await ctx.unregister(id);
+        emit({ type: 'agent_end', ...base, status: 'null', cached: false, usage: turnUsage });
+        throw e;
       }
+    }
+    try {
       const agentCwd = wt?.path ?? cwd;
       if (signal.aborted) {
         status = 'skipped';
@@ -414,7 +348,7 @@ export function run(opts: RunOptions): RunHandle {
               isolated,
               onUsage: (u) => {
                 addUsage(turnUsage, u);
-                addUsage(liveUsage, u);
+                addUsage(ctx.liveUsage, u);
                 control.usage(u);
                 lease.report(finite(u.output_tokens));
               },
@@ -442,26 +376,27 @@ export function run(opts: RunOptions): RunHandle {
         }
       }
     } finally {
-      await control.finish();
-      controls.delete(id);
-      if (wt) {
-        const close = await wt.close(status === 'ok');
-        if (writer && status === 'ok') {
-          // spec 3.6: the hand-off is the branch, verified from git; the agent never names it.
-          if (close.branchName && close.commitSha) {
-            const branchName = close.branchName;
-            handoff = { branchName, commitSha: close.commitSha };
-            result = isPlainObject(result) ? { ...result, branchName } : { result, branchName };
-          } else {
-            status = 'null';
-            result = null;
-            error = close.noHandoffReason ?? 'no handoff';
+      try {
+        await ctx.unregister(id);
+        if (wt) {
+          const close = await wt.close(status === 'ok');
+          if (writer && status === 'ok') {
+            // spec 3.6: the hand-off is the branch, verified from git; the agent never names it.
+            if (close.branchName && close.commitSha) {
+              const branchName = close.branchName;
+              handoff = { branchName, commitSha: close.commitSha };
+              result = isPlainObject(result) ? { ...result, branchName } : { result, branchName };
+            } else {
+              status = 'null';
+              result = null;
+              error = close.noHandoffReason ?? 'no handoff';
+            }
           }
+          if (close.dirty) worktree = close.dirty;
         }
-        if (close.dirty) worktree = close.dirty;
+      } finally {
+        lease.release(status === 'ok');
       }
-      lease.release(status === 'ok');
-      skipControllers.delete(id);
     }
 
     const usage = res?.usage ?? turnUsage;
@@ -481,7 +416,7 @@ export function run(opts: RunOptions): RunHandle {
       n: a.n,
       key,
       label: o.label,
-      phase: o.phase ?? frame.phase,
+      phase: call.phase,
       result: status === 'ok' ? (result ?? null) : null,
       usage,
       model: sentModel,
@@ -512,19 +447,12 @@ export function run(opts: RunOptions): RunHandle {
       emit(
         withDefined({ type: 'agent_end', ...base, status: 'null', cached: false, usage, model: sentModel }),
       );
-      if (fatal === undefined) {
-        fatal = e;
-        if (!runController.signal.aborted) runController.abort(e);
-      }
+      ctx.fail(e);
       throw e;
     }
     emit(withDefined({ type: 'agent_end', ...base, status, cached: false, usage, model: sentModel }));
-    if (stopped) throw stopError();
+    ctx.throwIfStopped();
     return status === 'ok' ? copyValue(entry.result) : null;
-  }
-
-  function eventBase(frame: Frame, id: number, key: string, o: AgentOpts) {
-    return withDefined({ runId, id, key, label: o.label, phase: o.phase ?? frame.phase, group: frame.group });
   }
 
   /** What the agent was asked, for the viewer only (the journal keys on a hash of it). */
@@ -572,7 +500,13 @@ export function run(opts: RunOptions): RunHandle {
         frame.phase = title;
         emit(withDefined({ type: 'phase', runId, title, group: frame.group }));
       },
-      workflow: (ref, wfArgs) => workflowHook(frame, ref, wfArgs),
+      workflow: (ref, wfArgs) => {
+        // A sibling can throw synchronously before Promise.all sees this child. Observe rejection
+        // immediately, but return the original promise so an awaiting caller still sees the error.
+        const child = workflowHook(frame, ref, wfArgs);
+        child.catch(() => {});
+        return child;
+      },
       budget: budget!.view(),
       checkItems: (count, where) => scheduler!.checkItems(count, where),
       // spec Seviye 1: the script hears how many items dropped; Seviye 4 "No silent caps".
@@ -592,8 +526,9 @@ export function run(opts: RunOptions): RunHandle {
         'nested_workflow',
       );
     }
-    if (stopped) throw stopError();
+    ctx.assertRunning();
     const { source, file } = await resolveRef(ref);
+    ctx.assertRunning();
     const parsed = parseScript(source);
     warnUnknownMetaKeys(parsed.meta, parsed.meta.name);
     if (parsed.meta.maxAgents !== undefined) {
@@ -632,7 +567,7 @@ export function run(opts: RunOptions): RunHandle {
   async function main(): Promise<unknown> {
     // Let the caller attach listeners before the first event.
     await Promise.resolve();
-    if (stopped) throw stopError();
+    ctx.assertRunning();
     if (!SAFE_ID.test(runId)) throw new Error(`invalid runId "${runId}"`);
     if (opts.resumeFromRunId !== undefined && opts.replayFrom !== undefined) {
       throw new Error('pass either resumeFromRunId or replayFrom, not both');
@@ -664,6 +599,8 @@ export function run(opts: RunOptions): RunHandle {
       throw new Error(`run ${runId} already exists at ${runDir}; pass resumeFromRunId to resume it`);
     }
 
+    // A resume must own the run before reading its previous settings, script or arguments.
+    if (resume) releaseWriter = await acquireRunWriter(runDir);
     const sourceRunDir = replaySpec !== undefined ? path.join(stateDir, 'runs', replaySpec.runId) : runDir;
     const before = resume || replaySpec !== undefined ? await checkRunMode(sourceRunDir, opts.runner) : null;
     let replaySeed: ReplaySeed | undefined;
@@ -690,21 +627,53 @@ export function run(opts: RunOptions): RunHandle {
       args = JSON.parse(await readFile(sourceArgsFile, 'utf8'));
     args = normalizeArgs(args);
     // Before the run dir too: agent() picks tools synchronously, and a bad tool file fails the start.
-    if (stopped) throw stopError();
-    const tools = await Promise.race([loadCustomTools({ tools: opts.tools, toolsDir }), interrupted]);
-    if (!tools || stopped) throw stopError();
-    customTools = tools;
+    ctx.assertRunning();
+    customTools = await ctx.waitFor(loadCustomTools({ tools: opts.tools, toolsDir }));
+    ctx.assertRunning();
     if (customTools.size > 0) emitLog(`custom tools: ${[...customTools.keys()].join(', ')}`);
-    if (stopped) throw stopError();
+    ctx.assertRunning();
 
-    if (replaySeed !== undefined) {
-      await writeReplaySeed(runDir, replaySeed);
-    }
+    const reserveTarget = async () => {
+      ctx.assertRunning();
+      releaseWriter = await acquireRunWriter(runDir, 'new');
+    };
+    if (replaySeed) await writeReplaySeed(runDir, replaySeed, reserveTarget);
+    else if (!resume) await reserveTarget();
 
     // spec 3.1: if the journal cannot be written the run does not start.
     journal = await Journal.open(runDir, { log: (m) => emitLog(m) });
     try {
-      if (stopped && resume) throw stopError();
+      if (resume) ctx.assertRunning();
+      // The cache key covers the prompt and the agent's own opts, not the run's default model or its
+      // runner (changing the key would orphan every existing journal). So a resume that changes either
+      // says so: its cache hits were produced by the earlier configuration.
+      const configFile = path.join(runDir, 'run.json');
+      const config = withDefined({
+        attemptId: ctx.attemptId,
+        model,
+        runner: getRunner().constructor.name,
+        dryRun: getRunner().dryRun === true,
+        replayedFrom: replaySeed
+          ? withDefined({
+              runId: replaySeed.sourceRunId,
+              from: replaySeed.from,
+              seededAgents: replaySeed.seededRows.length,
+              invalidatedAgents: replaySeed.invalidatedCount,
+            })
+          : undefined,
+      });
+      // Invalidate any previous call order before replacing the inputs on a resume.
+      await writeAtomicJson(configFile, config);
+      if (resume) {
+        for (const k of ['model', 'runner'] as const) {
+          if (typeof before?.[k] === 'string' && before[k] !== config[k]) {
+            emitLog(
+              `resume changes the ${k} from ${before[k]} to ${config[k]}: journaled results came from ` +
+                `${before[k]} and are reused as they are; start a new run to redo them`,
+            );
+          }
+        }
+      }
       runOpened = true;
       if (resume) await rm(path.join(runDir, OUTCOME_FILE), { force: true }).catch(() => {});
       const replayedFromMeta = replaySeed
@@ -739,42 +708,12 @@ export function run(opts: RunOptions): RunHandle {
       warnUnknownMetaKeys(parsed.meta);
       await writeFile(scriptFile, source);
       await writeFile(argsFile, `${JSON.stringify(args)}\n`);
-      // The cache key covers the prompt and the agent's own opts, not the run's default model or its
-      // runner (changing the key would orphan every existing journal). So a resume that changes either
-      // says so: its cache hits were produced by the earlier configuration.
-      const configFile = path.join(runDir, 'run.json');
-      const config = withDefined({
-        model,
-        runner: getRunner().constructor.name,
-        dryRun: getRunner().dryRun === true,
-        replayedFrom: replaySeed
-          ? withDefined({
-              runId: replaySeed.sourceRunId,
-              from: replaySeed.from,
-              seededAgents: replaySeed.seededRows.length,
-              invalidatedAgents: replaySeed.invalidatedCount,
-            })
-          : undefined,
-      });
-      if (resume) {
-        for (const k of ['model', 'runner'] as const) {
-          if (typeof before?.[k] === 'string' && before[k] !== config[k]) {
-            emitLog(
-              `resume changes the ${k} from ${before[k]} to ${config[k]}: journaled results came from ` +
-                `${before[k]} and are reused as they are; start a new run to redo them`,
-            );
-          }
-        }
-      }
-      await writeFile(configFile, `${JSON.stringify(config)}\n`);
-
       scheduler = new Scheduler({
         concurrency: opts.concurrency ?? defaultConcurrency(),
         maxAgents: parsed.meta.maxAgents,
       });
       // spec 3.5 aşım payı: max_tokens_per_turn is the largest max_tokens the runner actually sends.
-      const r = getRunner();
-      const maxReq = (r as { maxRequestTokens?: unknown }).maxRequestTokens;
+      const maxReq = getRunner().maxRequestTokens;
       budget =
         opts.budget instanceof Budget
           ? opts.budget
@@ -789,24 +728,15 @@ export function run(opts: RunOptions): RunHandle {
           // spec 3.5 aşım payı: the accepted overrun ceiling is written to the log.
           emitLog(`budget: total ${budget.total}, overrun ceiling ${budget.overrunCeiling()}`);
         }
-        if (stopped) throw stopError();
+        ctx.assertRunning();
         const top: Frame = { depth: 0 };
         try {
           // A script can be awaiting a promise unrelated to an agent. Let stop() release that
           // wait, but always drain agents and close the journal here, after synchronous hooks return.
-          return await Promise.race([
-            runScript(parsed, args, hooksFor(top), { filename: scriptFile }),
-            interrupted,
-          ]);
+          return await ctx.waitFor(runScript(parsed, args, hooksFor(top), { filename: scriptFile }));
         } finally {
-          finished = true;
-          // Agents the script left behind are aborted and journaled before the run settles.
-          if (inflight.size > 0 && !runController.signal.aborted) runController.abort();
-          await drain();
-          if (hasCacheInfo(liveUsage)) emitLog(cacheLine(liveUsage));
-          // Thrown after the script settles, so it also wins when parallel() swallowed it into a null slot.
-          // biome-ignore lint/correctness/noUnsafeFinally: the journal failure overrides the script outcome.
-          if (fatal !== undefined) throw fatal;
+          await ctx.drain(runDir);
+          if (hasCacheInfo(ctx.liveUsage)) emitLog(cacheLine(ctx.liveUsage));
         }
       } finally {
         offTick();
@@ -832,10 +762,10 @@ export function run(opts: RunOptions): RunHandle {
     }
   };
   const finish = async (ok: boolean, v: unknown) => {
-    settled = true;
-    if (stopped) {
+    const failure = ctx.settle();
+    if (failure) {
       ok = false;
-      v = stopError();
+      v = failure;
     }
     eventLog.record(withDefined({ type: 'run_end' as const, ok, error: ok ? undefined : errorText(v) }));
     // Settle once outcome.json and events.jsonl are on disk: a resume or reader right after sees both.
@@ -843,10 +773,12 @@ export function run(opts: RunOptions): RunHandle {
     if (!ok) throw v;
     return v;
   };
-  const promise = main().then(
-    (v) => finish(true, v),
-    (e) => finish(false, e),
-  );
+  const promise = main()
+    .then(
+      (v) => finish(true, v),
+      (e) => finish(false, e),
+    )
+    .finally(() => releaseWriter?.());
   promise.catch(() => {});
 
   return {
@@ -854,28 +786,10 @@ export function run(opts: RunOptions): RunHandle {
     runDir,
     promise,
     events,
-    stop(reason?: string) {
-      if (stopped || settled) return;
-      stopped = true;
-      stopReason = reason;
-      runController.abort(stopError());
-      interruptScript();
-    },
-    skip(agentId: number): boolean {
-      const c = skipControllers.get(agentId);
-      if (!c || c.signal.aborted) return false;
-      c.abort(new Error('skipped by user'));
-      return true;
-    },
-    liveAgents(): LiveAgentStatus[] {
-      return [...controls.values()].map((control) => control.snapshot());
-    },
-    sendMessage(agentId: number, message: string): AgentMessageReceipt | null {
-      if (!Number.isSafeInteger(agentId) || agentId < 0)
-        throw new Error('agentId must be a non-negative integer');
-      if (stopped || finished || settled) return null;
-      return controls.get(agentId)?.send(message) ?? null;
-    },
+    stop: (reason) => ctx.stop(reason),
+    skip: (id) => ctx.skip(id),
+    liveAgents: () => ctx.liveAgents(),
+    sendMessage: (id, message) => ctx.sendMessage(id, message),
   };
 }
 
