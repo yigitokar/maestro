@@ -3,6 +3,7 @@
 // process (an MCP server, a terminal `maestro run`) is executing; exportVizHtml() writes the same page
 // as one self-contained file with the data embedded. The server binds to 127.0.0.1 only.
 
+import { randomBytes } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -172,8 +173,7 @@ export async function readEntryDetail(
   return row ? detail(runDir, row) : undefined;
 }
 
-/** The page as one file: every event line, every row and every row's detail embedded. */
-export async function exportVizHtml(runDir: string, runId: string): Promise<string> {
+async function staticView(runDir: string, runId: string) {
   const snapshot = await readSnapshot(runDir, runId);
   const rows = await readRows(runDir);
   const details: Record<string, VizEntryDetail> = {};
@@ -188,7 +188,12 @@ export async function exportVizHtml(runDir: string, runId: string): Promise<stri
     details[`${name}|${n}`] = details[name];
   }
   for (const row of rows) details[row.key] = details[`${row.key}|${row.status}`]!;
-  return vizPage({ mode: 'static', runId, snapshot, details });
+  return { mode: 'static' as const, runId, snapshot, details };
+}
+
+/** The page as one file: every event line, every row and every row's detail embedded. */
+export async function exportVizHtml(runDir: string, runId: string): Promise<string> {
+  return vizPage(await staticView(runDir, runId));
 }
 
 /** The latest attempt as a fragment for a chat host's inline widget tool (see viz-widget.ts). */
@@ -231,14 +236,35 @@ export async function serveViz(opts: {
   runId: string;
   port?: number;
   host?: string;
+  /** For short-lived viewers. On close, send open tabs the final data and save the same standalone page. */
+  onSnapshot?: (html: string) => Promise<void>;
 }): Promise<VizServer> {
   const { runDir, runId } = opts;
   const host = opts.host ?? '127.0.0.1';
-  const page = vizPage({ mode: 'live', runId });
+  const viewers = new Set<ServerResponse>();
+  let finalBody: string | undefined;
+  const finalToken = opts.onSnapshot ? randomBytes(16).toString('hex') : undefined;
+  const page = vizPage({ mode: 'live', runId, finalToken });
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     if (req.method !== 'GET') return send(res, 405, 'text/plain; charset=utf-8', 'method not allowed');
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/') return send(res, 200, 'text/html; charset=utf-8', page);
+    // A command can finish between two polls. Hold one response per viewer until shutdown, so the
+    // last frame and all agent details remain usable even after the CLI exits.
+    if (url.pathname === '/api/final' && opts.onSnapshot) {
+      if (req.headers['x-maestro-token'] !== finalToken)
+        return send(res, 403, 'text/plain; charset=utf-8', 'invalid snapshot token');
+      if (finalBody) return send(res, 200, 'application/json; charset=utf-8', finalBody);
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      });
+      res.flushHeaders();
+      viewers.add(res);
+      res.on('close', () => viewers.delete(res));
+      return;
+    }
     if (url.pathname === '/api/poll') {
       const from = Number(url.searchParams.get('from') ?? '0');
       const snap = await readSnapshot(
@@ -278,10 +304,25 @@ export async function serveViz(opts: {
   return {
     url: `http://${host}:${port}/`,
     port,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections?.();
-        server.close(() => resolve());
-      }),
+    async close() {
+      try {
+        if (opts.onSnapshot) {
+          const data = await staticView(runDir, runId);
+          finalBody = JSON.stringify(data);
+          for (const viewer of viewers) viewer.end(finalBody);
+          await opts.onSnapshot(vizPage(data));
+        }
+      } finally {
+        await new Promise<void>((resolve) => {
+          // Let the final response drain, but a stalled client cannot keep the command running.
+          const timeout = setTimeout(() => server.closeAllConnections(), 1000);
+          server.close(() => {
+            clearTimeout(timeout);
+            resolve();
+          });
+          if (!viewers.size) server.closeAllConnections();
+        });
+      }
+    },
   };
 }

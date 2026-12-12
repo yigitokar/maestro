@@ -4,6 +4,7 @@
 // The page script below is plain ES5-style JavaScript inside a TS template literal: it must not use
 // backticks or the dollar-brace sequence.
 
+import { DISCUSSION_CSS, DISCUSSION_JS } from './viz-discussion.js';
 import { escapeHtml, FORMAT_JS } from './viz-format.js';
 
 /** JSON safe inside a <script> element: no "</script>", no HTML comment openers, no line separators. */
@@ -23,7 +24,7 @@ export function vizPage(boot: { mode: 'live' | 'static'; runId: string; [k: stri
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(boot.runId)} · maestro viz</title>
-<style>${CSS}</style>
+<style>${CSS}${DISCUSSION_CSS}</style>
 </head>
 <body>
 <header class="top">
@@ -57,14 +58,18 @@ export function vizPage(boot: { mode: 'live' | 'static'; runId: string; [k: stri
     </div>
     <div id="timeline" class="timeline"></div>
   </section>
-  <section class="panel" id="outcome-panel" hidden>
-    <div class="panel-head"><h2 id="outcome-title">Output</h2></div>
-    <pre id="outcome-body"></pre>
-  </section>
-  <section class="panel">
-    <div class="panel-head"><h2>Log</h2></div>
-    <ol id="logs" class="logs"></ol>
-  </section>
+  <section class="panel" id="discussion" aria-labelledby="discussion-topic" hidden></section>
+  <details id="run-data" open>
+    <summary id="run-data-label" hidden>Raw JSON and log</summary>
+    <section class="panel" id="outcome-panel" hidden>
+      <div class="panel-head"><h2 id="outcome-title">Output</h2></div>
+      <pre id="outcome-body"></pre>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Log</h2></div>
+      <ol id="logs" class="logs"></ol>
+    </section>
+  </details>
 </main>
 <aside id="detail" class="detail" hidden aria-labelledby="d-title">
   <div class="d-head">
@@ -215,6 +220,8 @@ main { max-width: 1400px; margin: 0 auto; padding: 8px 24px 40px; display: grid;
 .logdot:hover, .logdot:focus-visible { background: var(--ink); outline: none; }
 .nowline { position: absolute; top: 22px; bottom: 0; width: 2px; margin-left: -1px; background: var(--running); opacity: 0.6; z-index: 1; }
 .empty { color: var(--muted); padding: 16px 6px; }
+#run-data { min-width: 0; }
+#outcome-panel { margin-bottom: 14px; }
 .logs { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .logs li { display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 5px 4px; border-radius: 6px; }
 .logs li.flash { background: var(--hover); }
@@ -459,29 +466,34 @@ const SCRIPT = `
     return attempts[state.attempt];
   }
 
-  function renderOutcome(attempts) {
+  ${DISCUSSION_JS}
+
+  function renderOutcome(attempts, a) {
     var panel = $('outcome-panel');
-    if (!panel) return;
-    var latest = !attempts.length || state.attempt === null || state.attempt >= attempts.length - 1;
-    if (!latest || !state.outcome) {
+    var outcome = isLatestAttempt(attempts) && state.outcome;
+    renderDiscussion(outcome && outcome.ok && a && a.start && a.start.name === 'discuss' ? outcome.result : null);
+    if (!outcome) {
       panel.hidden = true;
       return;
     }
     panel.hidden = false;
     var title = $('outcome-title');
     var body = $('outcome-body');
-    if (state.outcome.ok) {
+    if (outcome.ok) {
       title.textContent = 'Run result';
       body.className = '';
-      var val = state.outcome.result;
+      var val = outcome.result;
       body.textContent = typeof val === 'string' ? val : JSON.stringify(val, null, 2);
     } else {
       title.textContent = 'Run error';
       body.className = 'err';
-      body.textContent = String(state.outcome.error || '');
+      body.textContent = String(outcome.error || '');
     }
   }
 
+  function isLatestAttempt(attempts) {
+    return !attempts.length || state.attempt === null || state.attempt >= attempts.length - 1;
+  }
   function render() {
     var attempts = buildAttempts(state.lines);
     var a = current(attempts);
@@ -492,7 +504,7 @@ const SCRIPT = `
     if (a && a.order.length + a.lanes.length > 0) renderTimeline(host, a);
     else renderJournalOnly(host);
     host.scrollLeft = keep;
-    renderOutcome(attempts);
+    renderOutcome(attempts, a);
     renderLogs(a);
     if (state.selected !== null && a && a.t0 !== state.selectedT0) closeDetail();
     if (state.selected !== null && a && a.agents[state.selected]) renderDetail(a.agents[state.selected], a);
@@ -788,6 +800,7 @@ const SCRIPT = `
   function flashLog(idx) {
     var li = $('log-' + idx);
     if (!li) return;
+    $('run-data').open = true;
     li.scrollIntoView({ block: 'center', behavior: 'smooth' });
     li.classList.add('flash');
     setTimeout(function () { li.classList.remove('flash'); }, 1600);
@@ -932,12 +945,14 @@ const SCRIPT = `
   }
 
   function poll() {
+    if (!LIVE) return;
     fetch('api/poll?from=' + state.offset + (state.outcomeVersion ? '&outcome=' + encodeURIComponent(state.outcomeVersion) : ''))
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
       .then(function (snap) {
+        if (!LIVE) return;
         var hadError = state.pollError !== null;
         state.pollError = null;
         var changed =
@@ -948,19 +963,41 @@ const SCRIPT = `
         if (changed || hadError || running()) render();
       })
       .catch(function () {
+        if (!LIVE) return;
         state.pollError = 'Cannot reach the server (has maestro viz exited?). Retrying…';
         // A render that throws (a malformed line) must not end the polling chain.
         try { render(); } catch (e) {}
       })
       .then(function () {
+        if (!LIVE) return;
         var live = false;
         try { live = running(); } catch (e) {}
         setTimeout(poll, live ? 1000 : 3000);
       });
   }
 
+  function followUntilClose() {
+    fetch('api/final', { headers: { 'x-maestro-token': BOOT.finalToken } })
+      .then(function (res) {
+        if (!res.ok) throw new Error('Final snapshot unavailable');
+        return res.json();
+      })
+      .then(function (data) {
+        LIVE = false;
+        state.pollError = null;
+        state.details = data.details;
+        ingest(data.snapshot, true);
+        render();
+      })
+      .catch(function () {
+        // Normal polling still follows the run and reports connectivity errors.
+        if (LIVE) setTimeout(followUntilClose, 3000);
+      });
+  }
+
   if (BOOT.snapshot) ingest(BOOT.snapshot, true);
   render();
+  if (LIVE && BOOT.finalToken) followUntilClose();
   if (LIVE) poll();
 })();
 `;

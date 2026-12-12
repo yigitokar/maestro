@@ -11,6 +11,15 @@ import { pathToFileURL } from 'node:url';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { parseBudgetDirective } from './budget.js';
 import { CodexRunner } from './codex-runner.js';
+import {
+  type DiscussionProfile,
+  desktopCodexBin,
+  discussionGatewayKey,
+  discussionModels,
+  discussionProfile,
+  discussionScript,
+  formatDiscussion,
+} from './discuss.js';
 import { diffEvalRuns, formatEvalDiff, formatEvalSummary, listEvalRecords, runEval } from './eval.js';
 import { EVENT_LOG_FILE } from './event-log.js';
 import { GatewayRunner } from './gateway-runner.js';
@@ -21,10 +30,10 @@ import { readEntries, readResultBlob, readTrace } from './journal.js';
 import { serveMcp } from './mcp.js';
 import { OpenAIRunner } from './openai-runner.js';
 import { attachTerminalProgress, formatLiveAgent, type ProgressStream } from './progress.js';
-import { RoutingRunner } from './routing-runner.js';
+import { defaultModelRoute, RoutingRunner } from './routing-runner.js';
 import { AnthropicRunner, type StructuredMode } from './runner.js';
 import { parseScript } from './runtime.js';
-import { FakeRunner } from './testing/fake-runner.js';
+import { FakeRunner, stubFromSchema } from './testing/fake-runner.js';
 import type { AgentRunner, Entry, LiveAgentStatus, Usage } from './types.js';
 import { MaestroError } from './types.js';
 import { addUsage, cacheReadRatio, totalInput } from './usage.js';
@@ -37,6 +46,11 @@ export const USAGE = `usage:
                           [--model <model>] [--runner <anthropic|codex|gemini|auto|gateway|openai>]
                           [--structured-mode <two-stage|submit-tool|single-stage>]
   maestro run --resume <runId> [options]     resume with the stored script.js and args.json
+  maestro discuss "<topic>" [--models <a,b,c>] [--runner <auto|gateway>] [--json] [--dry-run]
+                            [--budget <500k>] [--concurrency <n>] [--cwd <dir>] [--state-dir <dir>]
+                            [--structured-mode <two-stage|submit-tool|single-stage>] [--viz [--port <n>] [--no-open]]
+                                             three models propose, challenge and reply, then the third summarizes
+                                             (default --models neon,astra,claude via auto: ${discussionModels().join(', ')})
   maestro replay <runId> [--from <node>] [script.js] [options]
                                              fork upstream cached agents into a new runId and re-execute live from <node>
                                              (<node>: unique label, #index, unique key prefix, or phase:<title>; original run stays untouched)
@@ -115,6 +129,7 @@ const VALUE_FLAGS = new Set([
   'tools-dir',
   'concurrency',
   'model',
+  'models',
   'runner',
   'structured-mode',
   'limit',
@@ -127,6 +142,7 @@ const BOOL_FLAGS = new Set([
   'force',
   'help',
   'no-open',
+  'viz',
   'widget',
   'compact',
   'full',
@@ -155,6 +171,12 @@ function parseArgv(argv: string[]): Parsed {
     } else if (VALUE_FLAGS.has(name)) {
       const value = eq === -1 ? argv[++i] : a.slice(eq + 1);
       if (value === undefined) throw new UsageError(`--${name} needs a value`);
+      // Validate before creating a run, since --viz starts the viewer alongside the agents.
+      if (name === 'port') {
+        const port = Number(value);
+        if (!Number.isInteger(port) || port < 0 || port > 65_535)
+          throw new UsageError(`invalid --port "${value}"`);
+      }
       flags.set(name, value);
     } else {
       throw new UsageError(`unknown option --${name}`);
@@ -221,6 +243,10 @@ export async function main(argv: string[], ioOverrides: Partial<CliIO> = {}): Pr
       io.stdout.write(`${USAGE}\n`);
       return 0;
     }
+    if (command === 'discuss') return await discussCommand(parsed, io);
+    if (parsed.flags.has('models')) throw new UsageError('--models is only available with discuss');
+    if (parsed.flags.has('viz') && command !== 'run')
+      throw new UsageError('--viz is only available for discussions');
     if (command === 'run') return await runCommand(parsed, io);
     if (command === 'replay') return await replayCommand(parsed, io);
     if (command === 'runs' || command === 'ls') return await runsCommand(parsed, io);
@@ -253,7 +279,11 @@ interface ExecutionOptions {
   model: string | undefined;
 }
 
-async function parseExecutionOptions(p: Parsed, io: CliIO): Promise<ExecutionOptions | null> {
+async function parseExecutionOptions(
+  p: Parsed,
+  io: CliIO,
+  discussion?: { profile: DiscussionProfile; models: string[] },
+): Promise<ExecutionOptions | null> {
   const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
 
   let args: unknown;
@@ -300,9 +330,23 @@ async function parseExecutionOptions(p: Parsed, io: CliIO): Promise<ExecutionOpt
     }
     runner = new GeminiRunner({ apiKey: geminiApiKey, structuredMode });
   } else if (selectedRunner === 'auto') {
+    let gateway: GatewayRunner | undefined;
+    const gatewayModels = new Set(discussion?.profile.gateway.values());
+    const viaGateway = discussion?.models.filter((m) => gatewayModels.has(m)) ?? [];
+    if (viaGateway.length) {
+      const apiKey = await discussionGatewayKey(cwd, io.env);
+      if (!apiKey) throw new Error('discuss needs AI_GATEWAY_API_KEY in the environment or .env.local');
+      gateway = new GatewayRunner({ apiKey, structuredMode });
+      io.stderr.write(`maestro: Vercel AI Gateway for ${viaGateway.join(', ')}\n`);
+    }
+    const desktop =
+      discussion?.profile.desktopCodex &&
+      discussion.models.some((m) => !gatewayModels.has(m) && defaultModelRoute(m) === 'codex');
     runner = new RoutingRunner({
       anthropic: { structuredMode },
       gemini: { apiKey: geminiApiKey ?? '', structuredMode },
+      codex: desktop ? { bin: await desktopCodexBin(io.env) } : undefined,
+      route: (model) => (gateway && gatewayModels.has(model) ? gateway : defaultModelRoute(model)),
     });
   } else if (selectedRunner === 'gateway') {
     if (!io.env.AI_GATEWAY_API_KEY?.trim()) {
@@ -369,6 +413,82 @@ function writeResumeHint(p: Parsed, io: CliIO, { runId, runDir }: RunHandle): vo
   io.stderr.write(`maestro: resume with: ${command.join(' ')}\n`);
 }
 
+async function startDiscussionViz(p: Parsed, io: CliIO, handle: RunHandle): Promise<() => Promise<void>> {
+  const port = Number(str(p, 'port') ?? 0);
+  // A dry discussion can finish before the browser makes its first request.
+  const openSnapshot = p.flags.has('dry-run');
+  const save = async (html: string) => {
+    const file = path.join(handle.runDir, 'discussion.html');
+    await writeFile(file, html);
+    const url = pathToFileURL(file).href;
+    io.stderr.write(`maestro viz: saved ${url}\n`);
+    if (openSnapshot && !p.flags.has('no-open')) openBrowser(url);
+  };
+  const server = await serveViz({
+    runDir: handle.runDir,
+    runId: handle.runId,
+    port,
+    onSnapshot: save,
+  });
+  io.stderr.write(`maestro viz: ${server.url}\n`);
+  if (!p.flags.has('no-open') && !openSnapshot) openBrowser(server.url);
+  return () =>
+    server.close().catch((err) => {
+      io.stderr.write(`maestro viz: could not save discussion.html: ${errorText(err)}\n`);
+    });
+}
+
+async function discussCommand(p: Parsed, io: CliIO): Promise<number> {
+  const topic = p.positionals.join(' ').trim();
+  if (!topic) throw new UsageError('discuss needs a topic');
+  for (const flag of ['args', 'args-file', 'resume', 'model']) {
+    if (p.flags.has(flag))
+      throw new UsageError(`discuss does not accept --${flag}. Use a topic and --models`);
+  }
+  if (!p.flags.has('runner')) p.flags.set('runner', 'auto');
+  const route = runnerName(p);
+  if (route !== 'auto' && route !== 'gateway')
+    throw new UsageError('discuss expects --runner auto or gateway');
+  const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
+  const profile = route === 'auto' ? await discussionProfile(cwd) : undefined;
+  const models = discussionModels(str(p, 'models'), profile?.gateway);
+  if (models.length !== 3 || new Set(models).size !== 3 || models.some((m) => !m || /\s|^-/.test(m))) {
+    throw new UsageError('--models needs three distinct, comma-separated model IDs');
+  }
+  if (route === 'gateway' && models.some((m) => !/^[^/]+\/[^/]+$/.test(m))) {
+    throw new UsageError('discuss --runner gateway needs three provider/model IDs in --models');
+  }
+  // Catch missing API credentials before launching any of the paid calls.
+  if (route === 'auto' && !p.flags.has('dry-run')) {
+    const gatewayModels = new Set(profile?.gateway.values());
+    const routes = models.filter((m) => !gatewayModels.has(m)).map(defaultModelRoute);
+    const missing = [];
+    if (routes.includes('gemini') && !geminiKeyFromEnv(io.env))
+      missing.push('GEMINI_API_KEY or GOOGLE_API_KEY');
+    if (
+      routes.includes('anthropic') &&
+      !io.env.ANTHROPIC_API_KEY?.trim() &&
+      !io.env.ANTHROPIC_AUTH_TOKEN?.trim()
+    )
+      missing.push('ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN');
+    if (missing.length)
+      throw new Error(`discuss needs ${missing.join(' and ')}. Use --dry-run for an offline preview.`);
+  }
+  const exec = await parseExecutionOptions(p, io, profile && { profile, models });
+  if (!exec) return 1;
+  // The usual fake echoes its entire prompt into every field, recursively repeating earlier rounds.
+  const runner = exec.dryRun
+    ? new FakeRunner((req, i) => ({ result: stubFromSchema(req.schema!, `dry-run #${i + 1}`) }))
+    : exec.runner;
+  const handle = run({
+    ...exec,
+    runner,
+    scriptPath: discussionScript,
+    args: { topic, models },
+  });
+  return followRun(p, io, handle, exec.dryRun, p.flags.has('json') ? 'json' : 'text');
+}
+
 async function runCommand(p: Parsed, io: CliIO): Promise<number> {
   if (p.positionals.length > 1)
     throw new UsageError(`unexpected arguments: ${p.positionals.slice(1).join(' ')}`);
@@ -376,7 +496,28 @@ async function runCommand(p: Parsed, io: CliIO): Promise<number> {
   const resume = str(p, 'resume');
   if (scriptArg === undefined && resume === undefined)
     throw new UsageError('run needs a script file or --resume');
-  const exec = await parseExecutionOptions(p, io);
+  // Only the bundled discussion workflow opts into the project's mixed Gateway routes on resume.
+  let discussion: { profile: DiscussionProfile; models: string[] } | undefined;
+  const auto = str(p, 'runner') === 'auto';
+  let resumeDiscussion = false;
+  if (resume && SAFE_ID.test(resume) && !scriptArg && (auto || p.flags.has('viz'))) {
+    const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
+    const state = path.resolve(io.cwd, str(p, 'state-dir') ?? path.join(cwd, '.maestro'));
+    const stored = path.join(state, 'runs', resume, 'script.js');
+    if (
+      existsSync(stored) &&
+      (await readFile(stored, 'utf8')) === (await readFile(discussionScript, 'utf8'))
+    ) {
+      resumeDiscussion = true;
+      if (auto) {
+        const args = JSON.parse(await readFile(path.join(state, 'runs', resume, 'args.json'), 'utf8'));
+        discussion = { profile: await discussionProfile(cwd), models: args.models };
+      }
+    }
+  }
+  if (p.flags.has('viz') && !resumeDiscussion)
+    throw new UsageError('--viz requires discuss or a resumed discussion');
+  const exec = await parseExecutionOptions(p, io, discussion);
   if (!exec) return 1;
 
   const handle = run({
@@ -391,20 +532,40 @@ async function runCommand(p: Parsed, io: CliIO): Promise<number> {
     cwd: exec.cwd,
     budget: exec.budget,
   });
-  io.stderr.write(`maestro: run ${handle.runId}${exec.dryRun ? ' (dry run)' : ''} in ${handle.runDir}\n`);
+  return followRun(p, io, handle, exec.dryRun, resumeDiscussion ? 'json' : undefined);
+}
+
+async function followRun(
+  p: Parsed,
+  io: CliIO,
+  handle: RunHandle,
+  dryRun: boolean,
+  discussion?: 'text' | 'json',
+): Promise<number> {
+  io.stderr.write(`maestro: run ${handle.runId}${dryRun ? ' (dry run)' : ''} in ${handle.runDir}\n`);
   const detach = attachTerminalProgress(handle, io.stderr);
+  let closeViz: (() => Promise<void>) | undefined;
   const onSigint = () => handle.stop('interrupted (SIGINT)');
   if (io.handleSignals) process.once('SIGINT', onSigint);
   try {
+    if (discussion && p.flags.has('viz')) closeViz = await startDiscussionViz(p, io, handle);
     const value = await handle.promise;
-    io.stdout.write(`${JSON.stringify(value === undefined ? null : value, null, 2)}\n`);
+    io.stdout.write(
+      `${discussion === 'text' ? formatDiscussion(value) : JSON.stringify(value ?? null, null, 2)}\n`,
+    );
     return 0;
   } catch (e) {
+    // A failed viewer startup must not leave the run making calls in the background.
+    if (discussion && p.flags.has('viz') && !closeViz) {
+      handle.stop('run failed');
+      await handle.promise.catch(() => {});
+    }
     io.stderr.write(`maestro: run ${handle.runId} failed: ${errorText(e)}\n`);
     if (!(e instanceof MaestroError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
     return 1;
   } finally {
     detach();
+    await closeViz?.();
     if (io.handleSignals) process.off('SIGINT', onSigint);
   }
 }
@@ -1001,10 +1162,7 @@ async function vizCommand(p: Parsed, io: CliIO): Promise<number> {
     io.stdout.write(`${file}\n`);
     return 0;
   }
-  const portArg = str(p, 'port');
-  const port = portArg === undefined ? 0 : Number(portArg);
-  if (!Number.isInteger(port) || port < 0 || port > 65_535)
-    throw new UsageError(`invalid --port "${portArg}"`);
+  const port = Number(str(p, 'port') ?? 0);
   const server = await serveViz({ runDir, runId, port });
   io.stderr.write(`maestro viz: ${server.url}  (Ctrl-C to stop)\n`);
   if (!p.flags.has('no-open')) openBrowser(server.url);

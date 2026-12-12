@@ -180,6 +180,21 @@ node bin/maestro mcp --runner openai --model gpt-6.2-astra
 
 Agents call the OpenAI Responses API directly and use Maestro's own tools. A Gateway-style `openai/<model>` ID is accepted too, so a script written for Gateway runs unchanged. Schema answers default to `submit-tool`. For details, see [Runners](docs/maestro/runners.md#openai); for library use, [`OpenAIRunner`](docs/maestro/library.md#runners).
 
+## Discuss a decision with three models
+
+```bash
+maestro discuss "When one agent fails, should the entire workflow stop?" --dry-run
+maestro discuss "When one agent fails, should the entire workflow stop?" --viz
+```
+
+The default panel is Neon (`gemini-4-neon`), Astra (`gpt-6.3-astra`) and Claude (`claude-opus-5-5`). A live run uses Gemini credentials (`GEMINI_API_KEY` or `GOOGLE_API_KEY`), the signed-in Codex CLI and Anthropic credentials (`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`). The participants can read project files. Their contributions are shared across providers.
+
+Each model proposes an answer independently, challenges both peers, then replies to both challenges and explains what changed its mind. The third model reads the transcript in a fresh context and recommends a next step, preserving disagreements. The [workflow](examples/workflows/discuss.js) makes ten agent calls. Each call can take multiple model requests.
+
+Use `--models claude,neon,astra` to have Astra write the final brief, or supply three model IDs. Add `--json` for the full transcript and `--budget` to share an output-token budget across all rounds. The `--viz` flag also saves a standalone `discussion.html` in the run directory.
+
+You can route individual aliases through Vercel AI Gateway and use the desktop Codex CLI with a [project profile](docs/maestro/cli.md#maestro-discuss) in `.maestro/discuss.json`. When developing from a checkout, run `npm run build` and use `node bin/maestro discuss` to test that build. An older global installation may lack this command.
+
 ## Host API
 
 This is the surface the script sees (spec "Seviye 1"). Beyond it there are only the JS built-ins. `process`, `require`, `fetch`, `console` and `setTimeout` are not defined.
@@ -304,6 +319,7 @@ maestro run <script.js> [--args <json>] [--args-file f] [--resume <runId>] [--bu
                         [--dry-run] [--cwd d] [--state-dir d] [--tools-dir d] [--concurrency n] [--model m]
                         [--runner <anthropic|codex|gemini|gateway|openai|auto>]
                         [--structured-mode <two-stage|submit-tool|single-stage>]
+maestro discuss "<topic>" [--models a,b,c] [--runner auto|gateway] [--json] [--dry-run] [--viz] [--budget 500k]
 maestro runs [--cwd d] [--state-dir d] [--limit n]          (alias: ls)
 maestro gc [--delete] [--force] [--cwd d]
 maestro show <runId> [label-or-live-id] [--cwd d] [--state-dir d]
