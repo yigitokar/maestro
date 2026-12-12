@@ -4,7 +4,7 @@
 // original run directory completely untouched for diffing and audit.
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, open, readFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { type RecordedCall, readCallOrder } from './call-order.js';
 import { type EventLogLine, readEventLines } from './event-log.js';
@@ -201,7 +201,7 @@ export async function prepareReplaySeed(
 
 // A resume replaces run.json before changing its script, args or cached results. Check
 // the version again after reading those inputs so a cut never spans two attempts.
-export async function assertReplaySource(seed: ReplaySeed): Promise<void> {
+async function assertReplaySource(seed: ReplaySeed): Promise<void> {
   if (seed.sourceAttemptId === undefined) return;
   const meta = JSON.parse(await readFile(path.join(seed.sourceRunDir, 'run.json'), 'utf8'));
   const current = 'attemptId' in meta ? meta.attemptId : null;
@@ -210,15 +210,8 @@ export async function assertReplaySource(seed: ReplaySeed): Promise<void> {
   }
 }
 
-/**
- * Materializes the forked upstream cache into `targetRunDir` (`journal.jsonl` + referenced blobs)
- * before `Journal.open(targetRunDir)` runs. Does not touch `seed.sourceRunDir`.
- */
-export async function writeReplaySeed(targetRunDir: string, seed: ReplaySeed): Promise<void> {
+async function stageReplayBlobs(dstBlobs: string, seed: ReplaySeed): Promise<void> {
   const srcBlobs = path.join(seed.sourceRunDir, 'blobs');
-  const dstBlobs = path.join(targetRunDir, 'blobs');
-  await mkdir(dstBlobs, { recursive: true });
-
   for (const row of seed.seededRows) {
     if (row.blob === true) {
       const src = resolveBlobFile(srcBlobs, row.key, '.json');
@@ -233,9 +226,39 @@ export async function writeReplaySeed(targetRunDir: string, seed: ReplaySeed): P
       }
     }
   }
+}
 
-  if (seed.seededRows.length === 0) return;
-  if (seed.seededRows.some((row) => row.blob || row.traceBlob)) await assertReplaySource(seed);
+/**
+ * Copy all source data before reserving the fork. If a resume changed the source
+ * while copying large blobs, the caller can retry with the same target ID.
+ */
+export async function writeReplaySeed(
+  targetRunDir: string,
+  seed: ReplaySeed,
+  reserveTarget?: () => Promise<void>,
+): Promise<void> {
+  const dstBlobs = path.join(targetRunDir, 'blobs');
+  let staged: string | undefined;
+  try {
+    if (seed.seededRows.some((row) => row.blob || row.traceBlob)) {
+      const parent = path.dirname(targetRunDir);
+      await mkdir(parent, { recursive: true });
+      staged = await mkdtemp(path.join(parent, '.replay-'));
+      await stageReplayBlobs(staged, seed);
+    }
+    await assertReplaySource(seed);
+    await reserveTarget?.();
+    await mkdir(dstBlobs, { recursive: true });
+    if (staged) {
+      for (const file of await readdir(staged)) {
+        await rename(path.join(staged, file), path.join(dstBlobs, file));
+      }
+    }
+  } finally {
+    if (staged) await rm(staged, { recursive: true, force: true });
+  }
+
+  if (!seed.seededRows.length) return;
   const lines = seed.seededRows.map((row) =>
     JSON.stringify({ ...row, cachedFrom: row.cachedFrom ?? seed.sourceRunId }),
   );

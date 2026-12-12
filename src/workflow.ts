@@ -14,13 +14,7 @@ import { EMPTY_TOOL_REGISTRY, loadCustomTools, type ToolRegistry } from './custo
 import { EVENT_LOG_PROMPT_CHARS, readEventLines } from './event-log.js';
 import { Isolation, type WorktreeLease } from './isolation.js';
 import { hashCall, Journal, makeKey, readEntries } from './journal.js';
-import {
-  assertReplaySource,
-  prepareReplaySeed,
-  type ReplaySeed,
-  type ReplaySpec,
-  writeReplaySeed,
-} from './replay.js';
+import { prepareReplaySeed, type ReplaySeed, type ReplaySpec, writeReplaySeed } from './replay.js';
 import { RunContext } from './run-context.js';
 import { acquireRunWriter } from './run-writer.js';
 import { AnthropicRunner } from './runner.js';
@@ -639,14 +633,12 @@ export function run(opts: RunOptions): RunHandle {
     if (customTools.size > 0) emitLog(`custom tools: ${[...customTools.keys()].join(', ')}`);
     ctx.assertRunning();
 
-    if (!resume) {
-      if (replaySeed) await assertReplaySource(replaySeed);
-      // Reserve a fresh ID only once the script and replay inputs are valid.
+    const reserveTarget = async () => {
+      ctx.assertRunning();
       releaseWriter = await acquireRunWriter(runDir, 'new');
-    }
-    if (replaySeed !== undefined) {
-      await writeReplaySeed(runDir, replaySeed);
-    }
+    };
+    if (replaySeed) await writeReplaySeed(runDir, replaySeed, reserveTarget);
+    else if (!resume) await reserveTarget();
 
     // spec 3.1: if the journal cannot be written the run does not start.
     journal = await Journal.open(runDir, { log: (m) => emitLog(m) });

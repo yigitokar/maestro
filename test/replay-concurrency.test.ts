@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
+import * as fs from 'node:fs/promises';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as journal from '../src/journal.js';
 import * as seeds from '../src/replay.js';
 import { FakeRunner } from '../src/testing/fake-runner.js';
+import { LIMITS } from '../src/types.js';
 import { replay, run } from '../src/workflow.js';
+
+// A writable copy lets us spy on copyFile without modifying Node's built-in ESM namespace.
+vi.mock(import('node:fs/promises'), async (load) => ({ ...(await load()) }));
 
 const script = `export const meta = { name: 'order', description: 'd' };
 const out = [];
@@ -114,4 +119,29 @@ it('rejects a second writer without mutating the active attempt and allows a res
   const fork = replay({ cwd, runner, fromRunId: source.runId, from: 'newer' });
   await fork.promise;
   expect(runner.liveCalls).toBe(1);
+});
+
+it('discards staged blobs and leaves the fork ID reusable if the source resumes during copy', async () => {
+  const big = 'x'.repeat(LIMITS.blobThresholdBytes + 1);
+  const initial = new FakeRunner((req) => ({ result: req.prompt === 'A' ? big : 'source:B' }));
+  const source = run({ cwd, script, runner: initial, args: { steps: ['A', 'B'] } });
+  await source.promise;
+
+  const runner = new FakeRunner((req) => ({ result: `fork:${req.prompt}` }));
+  const fork = () => replay({ cwd, runner, fromRunId: source.runId, from: '#1', runId: 'blob-fork' });
+  const files = async () => (await fs.readdir(cwd, { recursive: true })).sort();
+  const before = await files();
+  const copy = fs.copyFile;
+  vi.spyOn(fs, 'copyFile').mockImplementationOnce(async (...args) => {
+    await copy(...args);
+    await run({ cwd, runner, resumeFromRunId: source.runId }).promise;
+  });
+  const rejected = fork();
+  await expect(rejected.promise).rejects.toThrow(/source run changed/);
+  expect(runner.liveCalls).toBe(0);
+  expect(existsSync(rejected.runDir)).toBe(false);
+  expect(await files()).toEqual(before);
+
+  expect(await fork().promise).toEqual([big, 'fork:B']);
+  expect(runner.calls.map((req) => req.prompt)).toEqual(['B']);
 });
