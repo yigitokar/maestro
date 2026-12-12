@@ -34,6 +34,50 @@ The terminal progress tree updates live agent activity and token usage when atta
 | `--runner <name>` | `anthropic` (default), `codex`, `gemini`, `gateway`, `openai` or `auto`. See [Runners](/maestro/runners). |
 | `--structured-mode <mode>` | `two-stage`, `submit-tool` or `single-stage`. Defaults to `two-stage` for Anthropic/Gemini and `submit-tool` for Gateway and OpenAI. See [Runners](/maestro/runners). |
 
+## `maestro discuss`
+
+```bash
+maestro discuss "Should retries share the original token budget?" --dry-run
+maestro discuss "Should retries share the original token budget?" --budget 100k --viz
+maestro discuss "Should retries share the original token budget?" --models claude,neon,astra --json
+```
+
+Three models give independent proposals. Each questions the other two, receives the two questions addressed to it and explains whether it changed its position. The third model then reads the whole exchange in a fresh context. Its recommendation includes common ground, remaining disputes and a concrete next step. A complete discussion has ten agent calls across four phases. Each agent may make several provider requests.
+
+| Seat | Default alias | Model ID | Connection |
+|---|---|---|---|
+| A | `neon` | `gemini-4-neon` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
+| B | `astra` | `gpt-6.3-astra` | Signed-in Codex CLI |
+| C | `claude` | `claude-opus-5-5` | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` |
+
+Use `--models` with exactly three comma-separated aliases or model IDs. The order sets seats A, B and C. The default `--runner auto` routes each model individually. For `--runner gateway`, supply three explicit `provider/model` IDs and set `AI_GATEWAY_API_KEY`. The participants have read-only project access and receive each other's contributions. Only use providers you trust with the topic and relevant project context.
+
+Progress previews go to stderr. The terminal report pairs each question with its answer. With `--json`, stdout contains `topic`, `panel`, `openings`, `challenges`, `replies` and `synthesis`. For example, `challenges.B.A` is B's question for A and `replies.A.answers.B` is A's response.
+
+The command accepts `--budget`, `--concurrency`, `--cwd`, `--state-dir`, `--structured-mode` and `--dry-run`. Use `--viz` to follow the discussion while it runs, optionally with `--port` and `--no-open`. A missing answer stops the workflow. Inspect the failed agent with `maestro inspect <runId> --compact` and resume with `maestro run --resume <runId> --runner auto`. Use the original runner and directory flags. Successful calls are reused and the resumed run prints JSON.
+
+When the run finishes, the open `--viz` tab keeps the timeline and agent details. Below the timeline, **Overview** shows the recommendation, next step, common ground and remaining disagreements. Select a model to compare its initial and final positions and read each challenge alongside its reply. Expand **Raw JSON and log** for the technical record.
+
+Maestro also saves a standalone copy in `<state-dir>/runs/<runId>/discussion.html`. A dry run opens that file in the browser. To update a saved report without calling the models again, run `maestro viz <runId> --out discussion.html`. Keep the file private if the discussion involves private code.
+
+### Project connections
+
+In automatic mode, `maestro discuss` reads the optional file `<cwd>/.maestro/discuss.json`. This example sends Neon and Claude through Vercel AI Gateway and runs Astra on the desktop Codex CLI.
+
+```json
+{
+  "codex": "desktop",
+  "gateway": {
+    "neon": "google/gemini-4-neon",
+    "claude": "anthropic/claude-opus-5.5"
+  }
+}
+```
+
+Only aliases listed in `gateway` and their matching provider/model IDs use Gateway. Those requests share project context with Vercel and use the Gateway account's credits. The key comes from `AI_GATEWAY_API_KEY` in the shell, falling back to that one setting in `<cwd>/.env.local`. Keep secrets out of the JSON file. The normal direct connections apply to the remaining participants.
+
+Omit `codex` to use the executable on your shell path. The `desktop` setting uses `CODEX_APP_RUNTIME_CLI_PATH` from the environment or the CLI bundled with ChatGPT in `/Applications` on macOS. This is useful when the standalone CLI is too old for a particular model. Keep the same profile when resuming a discussion.
+
 ## `maestro replay`
 
 ```text
