@@ -320,6 +320,7 @@ maestro run <script.js> [--args <json>] [--args-file f] [--resume <runId>] [--bu
                         [--runner <anthropic|codex|gemini|gateway|openai|auto>]
                         [--structured-mode <two-stage|submit-tool|single-stage>]
 maestro discuss "<topic>" [--models a,b,c] [--runner auto|gateway] [--json] [--dry-run] [--viz] [--budget 500k]
+maestro replay <runId> [--from <node>] [script.js] [options]
 maestro runs [--cwd d] [--state-dir d] [--limit n]          (alias: ls)
 maestro gc [--delete] [--force] [--cwd d]
 maestro show <runId> [label-or-live-id] [--cwd d] [--state-dir d]
@@ -337,13 +338,15 @@ The terminal progress tree displays live activity and tokens. `maestro show <run
 
 ## The run directory and resume
 
-The directory `.maestro/runs/<runId>/` holds `script.js`, `args.json`, `run.json`, `journal.jsonl`, `outcome.json` and `blobs/`. The journal keeps one line per executed `agent()` call (`key = sha256(prompt + "\n" + canonicalJSON(opts \ {label, phase})) + ":" + n`). The run's default model and runner are recorded in `run.json` and excluded from the key. If you change them on resume, Maestro logs a warning.
+The directory `.maestro/runs/<runId>/` holds `script.js`, `args.json`, `run.json`, `calls.json`, `journal.jsonl`, `outcome.json` and `blobs/`. The journal keeps one line per executed `agent()` call (`key = sha256(prompt + "\n" + canonicalJSON(opts \ {label, phase})) + ":" + n`). The run's default model and runner are recorded in `run.json` and excluded from the key. If you change them on resume, Maestro logs a warning.
 
 Resume and replay reuse successful calls only within the same mode (dry or live). For a writer, Maestro also checks that the branch still points to the recorded commit. A missing branch, changed tip or missing commit ID makes the writer run again. Failed (`null`) and `skipped` calls also run again. This lets you raise the budget and resume a run that ran out of tokens.
 
 Results larger than 64 KB are written to the file `blobs/<key>.json` (on Windows `-` replaces `:` in the file name; reading accepts both namings). `outcome.json` keeps the final result or the error when the run ends. Every live line also carries a `trace`: the agent's tool calls and the first 2,000 characters of its final text. `maestro show <runId>` lists the agents and the run's `outcome` summary, and `maestro show <runId> <label>` prints the trace of one agent in readable form.
 
-The run directory also has `events.jsonl`. Every event carries a wall-clock time. The file includes each agent's prompt (the first 4,000 characters), model, effort and tools. Each attempt starts with a `run_start` line. Replay uses these events to reconstruct call order. For older runs without a saved `dryRun` flag, Maestro also checks the attempt history to detect mixed modes. If event logging fails, Maestro logs a warning and continues. See [Runs, resume and budget](docs/maestro/runs.md) for details and writer branch recovery.
+Each start or resume assigns a new `attemptId` in `run.json`. Once all agents settle, `calls.json` records their invocation order, including cache hits. For example, `maestro replay <runId> --from '#1'` forks the run and re-executes the second call and all later calls. If the record is missing or stale, wait for the current attempt to finish or resume the source run to rebuild it.
+
+The run directory also has `events.jsonl`. Every event carries a wall-clock time. The file includes each agent's prompt (the first 4,000 characters), model, effort and tools. Each attempt starts with a `run_start` line. For older runs without a saved `dryRun` flag, Maestro also checks the attempt history to detect mixed modes. If event logging fails, Maestro logs a warning and continues. See [Runs, resume and budget](docs/maestro/runs.md) for details and writer branch recovery.
 
 ## Watching a run: `maestro viz`
 
@@ -437,14 +440,14 @@ The tests use Vitest and do not touch the network. The Anthropic runner tests ru
 
 | Component | Source | Spec |
 |---|---|---|
-| Journal | `src/journal.ts` | 3.1 |
-| Agent runner, tools | `src/runner.ts`, `src/codex-runner.ts`, `src/codex-tool-mcp.ts`, `src/routing-runner.ts`, `src/tools.ts`, `src/custom-tools.ts` | 3.2 |
+| Journal and replay | `src/journal.ts`, `src/call-order.ts`, `src/replay.ts` | 3.1 |
+| Agent runner, tools | `src/sdk-loop.ts`, `src/system-prompt.ts`, `src/output-schema.ts`, `src/runner.ts`, `src/gemini-runner.ts`, `src/codex-runner.ts`, `src/codex-tool-mcp.ts`, `src/routing-runner.ts`, `src/tools.ts`, `src/custom-tools.ts` | 3.2 |
 | Script runtime, schema | `src/runtime.ts`, `src/schema.ts` | 3.3 |
 | Scheduler | `src/scheduler.ts` | 3.4 |
 | Budget | `src/budget.ts` | 3.5 |
 | Isolation | `src/isolation.ts` | 3.6 |
 | Observability | `src/progress.ts`, `src/event-log.ts`, `src/viz.ts`, `src/viz-page.ts`, `src/viz-widget.ts` | 3.7 |
-| Tool surface | `src/workflow.ts`, `src/tool.ts`, `src/mcp.ts`, `src/cli.ts` | "Seviye 2" |
+| Tool surface | `src/workflow.ts`, `src/run-context.ts`, `src/tool.ts`, `src/mcp.ts`, `src/cli.ts` | "Seviye 2" |
 
 ## Deviations from the spec
 
@@ -466,7 +469,7 @@ The items that did not pass from the spec into the code one to one, and the reas
 - **A root `{ type: 'object' }` schema is accepted without `properties` ("Seviye 1").** The table counts only a root that is not an object and the `required ⊄ properties` case as a throw. An empty object satisfies this schema.
 - **In Stage 2 a `max_tokens` stop is retried with a larger `max_tokens`, not with "continue" (3.2).** A continuation turn would produce a new document, not the rest of the cut JSON document. In the tool loop the rule is applied one to one.
 - **In the Codex runner a writer does not commit (3.6).** The Codex sandbox keeps `.git` read-only. After a successful isolated agent the runner makes the commit, and the agent gets one instruction ("do not commit"). The schema answer is also one attempt; there is no second parse attempt.
-- **Additions that are not in the spec (scope addition).** The `cwd` input of the Workflow tool, the `wait` mode of `WorkflowResult`, custom tools defined outside the script (`.maestro/tools`, `--tools-dir`), `events.jsonl`, `run.json` and `outcome.json` in the run directory, `maestro show`, `maestro runs` and `maestro viz`.
+- **Additions that are not in the spec (scope addition).** The `cwd` input of the Workflow tool, the `wait` mode of `WorkflowResult`, custom tools defined outside the script (`.maestro/tools`, `--tools-dir`), `events.jsonl`, `run.json`, `calls.json` and `outcome.json` in the run directory, `maestro show`, `maestro runs` and `maestro viz`.
 - **There is no Agent SDK binding ("Açık sorular", item 2).** The spec leaves this to v2. The single-stage / cache-preserving schema output of "Açık sorular", item 1, is supported in `AnthropicRunner` as the optional `structuredMode: 'submit-tool' | 'single-stage'` (`--structured-mode`). The default `two-stage` keeps backward compatibility.
 
 ## License

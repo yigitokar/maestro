@@ -265,6 +265,19 @@ return agent('bad', { label: 'worker' });`;
     );
   });
 
+  it('keeps failure diagnostics but omits a replay command when the attempt has no call order', async () => {
+    const cwd = await tmp();
+    const runner = new FakeRunner(() => ({ result: null }));
+    const script = `export const meta = { name: 'retry', description: 'd' };
+return agent('bad', { label: 'worker' });`;
+    const h = run({ cwd, runner, script });
+    await h.promise;
+    await rm(path.join(h.runDir, 'calls.json'));
+    const report = await inspectRun(h.runDir, h.runId, { compact: true });
+    expect(report.nodes[0]?.label).toBe('worker');
+    expect(report.firstFailureReplaySelector).toBeUndefined();
+  });
+
   it('reserves explicit indices when a label looks like an index', async () => {
     const cwd = await tmp();
     const script = `export const meta = { name: 'labels', description: 'd' };

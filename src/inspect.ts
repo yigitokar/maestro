@@ -1,14 +1,14 @@
 // Compact, agent-friendly failure inspection (`maestro inspect --compact` & MCP `WorkflowInspect`).
-// Reads <runDir>/{journal.jsonl, events.jsonl, args.json, run.json, outcome.json} and distills a
+// Reads <runDir>/{journal.jsonl, events.jsonl, args.json, run.json, calls.json, outcome.json} and distills a
 // bounded diagnostic report containing only failed/selected steps, their input/output previews, and
 // relevant upstream state needed to identify the root cause without bloating an agent's context window.
 
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { readCallOrder } from './call-order.js';
 import type { EventLogLine } from './event-log.js';
 import { readEntries, readFailureInput, readResultBlob, readTrace } from './journal.js';
-import { buildTimeline } from './replay.js';
 import type { Entry, EntryStatus, LiveAgentStatus, TraceToolCall, Usage } from './types.js';
 import { addUsage, cacheReadRatio, totalInput } from './usage.js';
 import { readEventLines } from './viz.js';
@@ -547,7 +547,8 @@ export async function inspectRun(
   let firstFailureReplaySelector: string | undefined;
   const failed = targetRows.find((row) => row.status !== 'ok');
   if (failed) {
-    const timeline = buildTimeline(rawRows, events);
+    // An incomplete run can still be inspected. Only recommend a cut that replay can verify.
+    const timeline = await readCallOrder(runDir).catch(() => []);
     const node = timeline.find((n) => n.id === failed.index && n.key === failed.key);
     if (node) {
       const label = node.label;

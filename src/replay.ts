@@ -6,6 +6,7 @@
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
+import { type RecordedCall, readCallOrder } from './call-order.js';
 import { type EventLogLine, readEventLines } from './event-log.js';
 import { blobFileName, readEntries, resolveBlobFile } from './journal.js';
 import type { Entry } from './types.js';
@@ -20,13 +21,8 @@ export interface ReplaySpec {
   from?: string;
 }
 
-export interface TimelineNode {
+export interface TimelineNode extends RecordedCall {
   pos: number;
-  id: number;
-  key: string;
-  label?: string;
-  phase?: string;
-  group?: string;
 }
 
 export interface ReplaySeed {
@@ -42,7 +38,7 @@ export interface ReplaySeed {
 }
 
 /**
- * Reconstructs the ordered agent execution sequence of the source run's latest attempt.
+ * Best-effort timeline for display and untargeted forks. Never use this to decide a replay cut.
  * Prefers `events.jsonl` (exact last-attempt call order including cache hits), falling back
  * to deduplicated `journal.jsonl` rows when no event log exists.
  */
@@ -152,21 +148,20 @@ export async function prepareReplaySeed(
   if (!existsSync(sourceRunDir)) {
     throw new Error(`no run ${sourceRunId} under ${path.dirname(sourceRunDir)}`);
   }
-  const [rows, { lines: events }] = await Promise.all([
-    readEntries(sourceRunDir).catch(() => [] as Entry[]),
-    readEventLines(sourceRunDir),
-  ]);
+  const trimmedFrom = from?.trim();
+  const rows = await readEntries(sourceRunDir).catch(() => [] as Entry[]);
+  const timeline = trimmedFrom
+    ? (await readCallOrder(sourceRunDir)).map((call, pos) => ({ ...call, pos }))
+    : buildTimeline(rows, (await readEventLines(sourceRunDir)).lines);
 
   const latestOk = new Map<string, Entry>();
   for (const row of rows) {
     if (row.status === 'ok') latestOk.set(row.key, row);
   }
 
-  const timeline = buildTimeline(rows, events);
   let cutPos = timeline.length;
   let target: TimelineNode | undefined;
-  const trimmedFrom = from?.trim();
-  if (trimmedFrom !== undefined && trimmedFrom !== '') {
+  if (trimmedFrom) {
     target = resolveReplayTarget(timeline, trimmedFrom);
     if (!target) {
       throw new Error(

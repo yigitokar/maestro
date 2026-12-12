@@ -86,6 +86,8 @@ maestro replay <runId> [--from <node>] [script.js] [options]
 
 Time-travel replay: forks upstream `ok` cached agents from `<runId>` into a brand-new `runId` and re-executes live from `<node>` onward, leaving the original run directory untouched for comparison and audit. Select a node by unique label or unique key prefix, by index (`#index` or `index`), or by `phase:<title>` for the first node in that phase. Pass an edited `script.js` to iterate on prompts or graph logic without re-running expensive upstream LLM calls. Accepts the same runner, model, budget, args and directory flags as `maestro run`.
 
+Call indexes start at zero. For example, `maestro replay <runId> --from '#1'` starts at the second call of the latest attempt, including calls served from cache. Quote the selector so the shell preserves the `#`. If Maestro cannot verify the [call order](/maestro/runs#time-travel-replay), wait for the run to finish or resume it first.
+
 ## `maestro runs`
 
 Lists the runs stored in a directory, newest first. `maestro ls` is the same command.

@@ -102,6 +102,8 @@ Maestro records `runner.dryRun` when a run starts. `FakeRunner` sets it to `true
 
 A runner of your own is any object with `run(req): Promise<RunResult>`. If it can send a model other than `req.model` (its own setting, a default, a mapping), return the ID it really sent as `RunResult.model`, or `null` when it cannot name that model. Maestro records the value with the call. `maestro eval` prices the call at a reported ID and gives no estimate for `null`. A runner that leaves the field unset is priced at the requested model. The built-in runners report it; `CodexRunner` returns `null` when your Codex configuration picks the model, because it does not learn which one that is.
 
+A custom runner can expose a positive `maxRequestTokens` bound for budget estimates. `RoutingRunner` uses the largest declared bound among its configured runners without initializing unused providers.
+
 Gateway models use exact `provider/model` IDs. Set a workflow default; individual agents can override it with `opts.model`:
 
 ```ts
@@ -198,6 +200,8 @@ const result = await handle.promise;
 - a label, when exactly one agent has it,
 - a bare index,
 - a key prefix, when exactly one agent matches.
+
+When you supply `from`, Maestro checks the [call order of the last attempt](/maestro/runs#time-travel-replay) before creating the fork. A missing or stale record rejects the replay. Resume the source run to rebuild it.
 
 An ambiguous label or key prefix fails and lists the indexes to use instead. A selector that matches nothing fails and lists some of the available nodes. Both fail before the new run directory is created.
 
