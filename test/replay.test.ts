@@ -281,6 +281,18 @@ return out;`;
     expect(fresh.liveCalls).toBe(1);
   });
 
+  it('keeps targeted replay usable when a JS workflow passes a null label', async () => {
+    const cwd = await tmp();
+    const script = `export const meta = { name: 'labels', description: 'd' };
+await agent('first', { label: args.label });
+return agent('second', { label: 'end' });`;
+    const source = run({ cwd, script, runner: new FakeRunner(), args: { label: null } });
+    await source.promise;
+    const runner = new FakeRunner();
+    await replay({ cwd, runner, fromRunId: source.runId, from: 'end' }).promise;
+    expect(runner.calls.map((req) => req.prompt)).toEqual(['second']);
+  });
+
   it('uses invocation order for parallel calls that finish in reverse order', async () => {
     const cwd = await tmp();
     let release!: () => void;

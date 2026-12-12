@@ -11,7 +11,8 @@ const FILE = 'calls.json';
 
 // Persist only selectors and cache keys, even when handed a full event.
 function selectors({ id, key, label, phase, group }: RecordedCall): RecordedCall {
-  return { id, key, label, phase, group };
+  // Plain JS workflows can pass null for an absent label. Keep that call selectable by index.
+  return { id, key, label: typeof label === 'string' ? label : undefined, phase, group };
 }
 
 /** Publish once, after the attempt drains. A stale file cannot match the new run.json attempt ID. */
@@ -79,7 +80,9 @@ async function legacyOrder(
 }
 
 /** Resolve targeted replay only from a complete record for this attempt. */
-export async function readCallOrder(runDir: string): Promise<RecordedCall[]> {
+export async function readCallOrder(
+  runDir: string,
+): Promise<{ attemptId: string | null; calls: RecordedCall[] }> {
   try {
     const raw = await readFile(join(runDir, FILE), 'utf8').catch((err) => {
       if (err.code !== 'ENOENT') throw err;
@@ -88,15 +91,21 @@ export async function readCallOrder(runDir: string): Promise<RecordedCall[]> {
     const meta = JSON.parse(await readFile(join(runDir, 'run.json'), 'utf8'));
     if (raw === undefined && !('attemptId' in meta)) {
       const legacy = await legacyOrder(runDir, meta);
-      if (legacy) return legacy;
+      if (legacy) return { attemptId: null, calls: legacy };
     } else if (raw !== undefined && typeof meta.attemptId === 'string' && meta.attemptId) {
       const { attemptId, calls, count } = JSON.parse(raw);
-      if (attemptId === meta.attemptId && validOrder(calls, count)) return calls.map(selectors);
+      if (attemptId === meta.attemptId && validOrder(calls, count))
+        return { attemptId, calls: calls.map(selectors) };
     }
   } catch (cause) {
-    throw new Error('replay: cannot read the latest call order for --from. Resume the source run first.', {
-      cause,
-    });
+    throw new Error(
+      'replay: cannot read the latest call order for --from. Wait for the source run to finish or resume it to rebuild the record.',
+      {
+        cause,
+      },
+    );
   }
-  throw new Error('replay: missing, incomplete or stale call order for --from. Resume the source run first.');
+  throw new Error(
+    'replay: missing, incomplete or stale call order for --from. Wait for the source run to finish or resume it to rebuild the record.',
+  );
 }

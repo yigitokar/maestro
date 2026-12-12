@@ -4,7 +4,7 @@
 // original run directory completely untouched for diffing and audit.
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, open } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type RecordedCall, readCallOrder } from './call-order.js';
 import { type EventLogLine, readEventLines } from './event-log.js';
@@ -28,6 +28,8 @@ export interface TimelineNode extends RecordedCall {
 export interface ReplaySeed {
   sourceRunId: string;
   sourceRunDir: string;
+  /** Targeted forks remember the selected attempt. null denotes a legacy source. */
+  sourceAttemptId?: string | null;
   from?: string;
   /** Matched target node when `from` was specified. */
   target?: TimelineNode;
@@ -149,9 +151,14 @@ export async function prepareReplaySeed(
     throw new Error(`no run ${sourceRunId} under ${path.dirname(sourceRunDir)}`);
   }
   const trimmedFrom = from?.trim();
-  const rows = await readEntries(sourceRunDir).catch(() => [] as Entry[]);
-  const timeline = trimmedFrom
-    ? (await readCallOrder(sourceRunDir)).map((call, pos) => ({ ...call, pos }))
+  // A completed order is published after the last append. Reading rows first could
+  // combine an earlier journal snapshot with a just-finished resume's new order.
+  const order = trimmedFrom ? await readCallOrder(sourceRunDir) : undefined;
+  const rows = order
+    ? await readEntries(sourceRunDir)
+    : await readEntries(sourceRunDir).catch(() => [] as Entry[]);
+  const timeline = order
+    ? order.calls.map((call, pos) => ({ ...call, pos }))
     : buildTimeline(rows, (await readEventLines(sourceRunDir)).lines);
 
   const latestOk = new Map<string, Entry>();
@@ -185,11 +192,22 @@ export async function prepareReplaySeed(
   return {
     sourceRunId,
     sourceRunDir,
-    ...(trimmedFrom ? { from: trimmedFrom } : {}),
+    ...(order ? { from: trimmedFrom, sourceAttemptId: order.attemptId } : {}),
     ...(target ? { target } : {}),
     seededRows,
     invalidatedCount: Math.max(0, timeline.length - cutPos),
   };
+}
+
+// A resume replaces run.json before changing its script, args or cached results. Check
+// the version again after reading those inputs so a cut never spans two attempts.
+export async function assertReplaySource(seed: ReplaySeed): Promise<void> {
+  if (seed.sourceAttemptId === undefined) return;
+  const meta = JSON.parse(await readFile(path.join(seed.sourceRunDir, 'run.json'), 'utf8'));
+  const current = 'attemptId' in meta ? meta.attemptId : null;
+  if (current !== seed.sourceAttemptId) {
+    throw new Error('replay: source run changed during replay. Wait for it to finish and retry.');
+  }
 }
 
 /**
@@ -217,6 +235,7 @@ export async function writeReplaySeed(targetRunDir: string, seed: ReplaySeed): P
   }
 
   if (seed.seededRows.length === 0) return;
+  if (seed.seededRows.some((row) => row.blob || row.traceBlob)) await assertReplaySource(seed);
   const lines = seed.seededRows.map((row) =>
     JSON.stringify({ ...row, cachedFrom: row.cachedFrom ?? seed.sourceRunId }),
   );

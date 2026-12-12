@@ -29,6 +29,8 @@ maestro run review.js --resume <runId>
 
 Resume runs the script again from the top. Maestro looks up each `agent()` call by its prompt, its options (without `label` and `phase`) and how many times the same call has occurred. A matching `ok` result is eligible for reuse.
 
+Only one attempt can write to a local run directory at a time. If a resume reports that the run is already running, wait for the active attempt to finish or stop it first. Maestro releases the `.writer/` lock after the outcome and event log close. A later attempt can reclaim a lock left by a process that has exited. Keep the run directory on one host because ownership is checked against local process IDs.
+
 **Keep the original execution mode.** Include `--dry-run` when resuming or replaying a dry run. To switch between dry and live execution, start a new run. Maestro rejects a mode change before starting agents or modifying the saved run. For older runs, it checks the recorded runner, earlier attempts and the sources of replayed answers. Start a new run if the old journal mixes modes or its origin can't be verified.
 
 **Writer results depend on Git.** Maestro records the branch and commit ID when a writer finishes. A cached writer keeps that branch even if its label changes. If the branch has moved, disappeared or lacks a recorded commit ID, the writer runs again and counts toward the new attempt's budget.
@@ -60,6 +62,8 @@ Unlike `--resume` (which mutates `<runId>` in place and reuses any unchanged `ok
 Maestro numbers calls from zero in the order the script invokes them, even when parallel agents finish in a different order. If a resume calls `summarize` and then `search`, both from cache, `--from '#1'` reruns `search`. The order of earlier journal entries does not affect that choice.
 
 Every start or resume writes a fresh `attemptId` to `run.json`. Maestro publishes `calls.json` once all agents settle. If the file is missing, incomplete or belongs to a different attempt, `--from` stops before creating a fork. Wait for the source run to finish or resume it in the same mode to rebuild the record. Replaying without `--from` does not require this file.
+
+If another attempt starts while a targeted replay is reading the source files, Maestro checks the attempt ID again before starting any agents. Retry the replay once the source run has finished.
 
 For runs saved before attempt IDs, `--from` requires a complete final attempt in `events.jsonl` with matching agent starts and ends. If the log is unavailable, resume the run first.
 

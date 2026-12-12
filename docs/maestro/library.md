@@ -52,7 +52,7 @@ Each agent accepts at most 32 messages of up to 16,000 characters. Messages are 
 |---|---|---|
 | `script`, `scriptPath`, `name` | Exactly one: the script text, a file, or a workflow saved in `workflowsDir`. | |
 | `args` | The script's `args`. | |
-| `resumeFromRunId` | Resume this run. The script may then be left out. | |
+| `resumeFromRunId` | Resume this run. The script may then be left out. A concurrent resume of the same local run rejects with `run_busy`. Wait for the active handle’s promise to settle before retrying. | |
 | `runner` | The runner. | `new AnthropicRunner()` |
 | `cwd` | The agents' working directory and git repository. | `process.cwd()` |
 | `stateDir` | Where runs are stored. | `<cwd>/.maestro` |

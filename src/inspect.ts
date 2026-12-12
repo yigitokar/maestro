@@ -548,7 +548,7 @@ export async function inspectRun(
   const failed = targetRows.find((row) => row.status !== 'ok');
   if (failed) {
     // An incomplete run can still be inspected. Only recommend a cut that replay can verify.
-    const timeline = await readCallOrder(runDir).catch(() => []);
+    const { calls: timeline } = await readCallOrder(runDir).catch(() => ({ calls: [] }));
     const node = timeline.find((n) => n.id === failed.index && n.key === failed.key);
     if (node) {
       const label = node.label;

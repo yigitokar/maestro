@@ -447,7 +447,7 @@ The tests use Vitest and do not touch the network. The Anthropic runner tests ru
 | Budget | `src/budget.ts` | 3.5 |
 | Isolation | `src/isolation.ts` | 3.6 |
 | Observability | `src/progress.ts`, `src/event-log.ts`, `src/viz.ts`, `src/viz-page.ts`, `src/viz-widget.ts` | 3.7 |
-| Tool surface | `src/workflow.ts`, `src/run-context.ts`, `src/tool.ts`, `src/mcp.ts`, `src/cli.ts` | "Seviye 2" |
+| Tool surface | `src/workflow.ts`, `src/run-context.ts`, `src/run-writer.ts`, `src/tool.ts`, `src/mcp.ts`, `src/cli.ts` | "Seviye 2" |
 
 ## Deviations from the spec
 

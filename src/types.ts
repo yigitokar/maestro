@@ -304,6 +304,7 @@ export class MaestroError extends Error {
       | 'determinism'
       | 'nested_workflow'
       | 'run_stopped'
+      | 'run_busy'
       | 'run_mode_mismatch'
       | 'journal_unwritable'
       | 'duplicate_writer_branch',

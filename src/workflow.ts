@@ -14,8 +14,15 @@ import { EMPTY_TOOL_REGISTRY, loadCustomTools, type ToolRegistry } from './custo
 import { EVENT_LOG_PROMPT_CHARS, readEventLines } from './event-log.js';
 import { Isolation, type WorktreeLease } from './isolation.js';
 import { hashCall, Journal, makeKey, readEntries } from './journal.js';
-import { prepareReplaySeed, type ReplaySeed, type ReplaySpec, writeReplaySeed } from './replay.js';
+import {
+  assertReplaySource,
+  prepareReplaySeed,
+  type ReplaySeed,
+  type ReplaySpec,
+  writeReplaySeed,
+} from './replay.js';
 import { RunContext } from './run-context.js';
+import { acquireRunWriter } from './run-writer.js';
 import { AnthropicRunner } from './runner.js';
 import {
   type HostHooks,
@@ -222,6 +229,7 @@ export function run(opts: RunOptions): RunHandle {
 
   let journal: Journal | undefined;
   let runOpened = false;
+  let releaseWriter: (() => Promise<void>) | undefined;
   let budget: Budget | undefined;
   let scheduler: Scheduler | undefined;
   let isolation: Isolation | undefined;
@@ -597,6 +605,8 @@ export function run(opts: RunOptions): RunHandle {
       throw new Error(`run ${runId} already exists at ${runDir}; pass resumeFromRunId to resume it`);
     }
 
+    // A resume must own the run before reading its previous settings, script or arguments.
+    if (resume) releaseWriter = await acquireRunWriter(runDir);
     const sourceRunDir = replaySpec !== undefined ? path.join(stateDir, 'runs', replaySpec.runId) : runDir;
     const before = resume || replaySpec !== undefined ? await checkRunMode(sourceRunDir, opts.runner) : null;
     let replaySeed: ReplaySeed | undefined;
@@ -629,6 +639,11 @@ export function run(opts: RunOptions): RunHandle {
     if (customTools.size > 0) emitLog(`custom tools: ${[...customTools.keys()].join(', ')}`);
     ctx.assertRunning();
 
+    if (!resume) {
+      if (replaySeed) await assertReplaySource(replaySeed);
+      // Reserve a fresh ID only once the script and replay inputs are valid.
+      releaseWriter = await acquireRunWriter(runDir, 'new');
+    }
     if (replaySeed !== undefined) {
       await writeReplaySeed(runDir, replaySeed);
     }
@@ -766,10 +781,12 @@ export function run(opts: RunOptions): RunHandle {
     if (!ok) throw v;
     return v;
   };
-  const promise = main().then(
-    (v) => finish(true, v),
-    (e) => finish(false, e),
-  );
+  const promise = main()
+    .then(
+      (v) => finish(true, v),
+      (e) => finish(false, e),
+    )
+    .finally(() => releaseWriter?.());
   promise.catch(() => {});
 
   return {
