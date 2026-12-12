@@ -91,6 +91,23 @@ return { context, findings, verdict };`,
     expect(await router.run(request('claude-opus-5-5'))).not.toHaveProperty('model');
   });
 
+  it('honors token limits reported by injected runners regardless of their provider slot', () => {
+    const stub = (maxRequestTokens: number): AgentRunner => ({
+      maxRequestTokens,
+      run: async () => {
+        throw new Error('routing configuration must stay lazy');
+      },
+    });
+    const codex = stub(46_000);
+    const router = new RoutingRunner({ anthropic: stub(13_000), gemini: { maxTokens: 12_000 }, codex });
+    expect(router.maxRequestTokens).toBe(46_000);
+    const request = { model: 'gpt-6.3-astra' } as RunRequest;
+    expect(router.resolveRunner(request)).toBe(codex);
+    const gemini = { model: 'gemini-4-neon' } as RunRequest;
+    expect(router.resolveRunner(gemini)).toBeInstanceOf(GeminiRunner);
+    expect(router.resolveRunner(gemini)).toBe(router.resolveRunner(gemini));
+  });
+
   it('forwards maxRequestTokens from gemini options too', () => {
     const router = new RoutingRunner({
       anthropic: { maxTokens: 8_000 },

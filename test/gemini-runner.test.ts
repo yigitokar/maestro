@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Interactions } from '@google/genai';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_GEMINI_MODEL,
   type GeminiInteractionResponse,
@@ -271,6 +271,70 @@ describe('GeminiRunner execution', () => {
     expect(calls[2]!.generation_config?.max_output_tokens).toBe(2_000);
   });
 
+  it('retries only formatting after a transient error, retaining signed steps and completed tool results', async () => {
+    const lookup = vi.fn(async () => 'one match');
+    const { req, logs, usages } = makeReq({
+      schema: { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] },
+      tools: [
+        {
+          name: 'lookup',
+          description: 'Find a match',
+          write: false,
+          inputSchema: { type: 'object', properties: {} },
+          run: lookup,
+        },
+      ],
+    });
+    const { client, calls } = makeMockClient([
+      {
+        status: 'requires_action',
+        steps: [
+          { type: 'thought', signature: 'signature-1', summary: [] },
+          { type: 'function_call', name: 'lookup', id: 'lookup-1', arguments: {} },
+        ],
+      },
+      { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: 'notes' }] }] },
+      Object.assign(new Error('busy key-not-for-logs'), { status: 503 }),
+      { status: 'completed', output_text: '{"count":"invalid"}' },
+      { status: 'completed', output_text: '{"count":1}' },
+    ]);
+    const result = await new GeminiRunner({ client, apiKey: 'key-not-for-logs', retryDelayMs: 0 }).run(req);
+    expect(result).toMatchObject({ status: 'ok', result: { count: 1 }, turns: 4 });
+    expect(usages).toHaveLength(4);
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(logs.join('\n')).toContain('busy [REDACTED]');
+    expect(logs.join('\n')).not.toContain('key-not-for-logs');
+    expect(calls).toHaveLength(5);
+    for (const call of calls.slice(2)) {
+      expect(call.generation_config?.tool_choice).toBe('none');
+      expect(call.input).toEqual(calls[2]!.input);
+      expect(call.input).toContainEqual(
+        expect.objectContaining({ type: 'thought', signature: 'signature-1' }),
+      );
+      expect(call.input).toContainEqual(
+        expect.objectContaining({ type: 'function_result', call_id: 'lookup-1' }),
+      );
+    }
+  });
+
+  it('retains the prompt and signed history when continuing an incomplete text response', async () => {
+    const { client, calls } = makeMockClient([
+      {
+        status: 'incomplete',
+        steps: [
+          { type: 'thought', signature: 'signature-2', summary: [] },
+          { type: 'model_output', content: [{ type: 'text', text: 'part one' }] },
+        ],
+      },
+      { status: 'completed', output_text: ' and two' },
+    ]);
+    const result = await new GeminiRunner({ client }).run(makeReq().req);
+    expect(result).toMatchObject({ status: 'ok', result: 'part one and two', turns: 2 });
+    const next = calls[1]!.input as Interactions.Step[];
+    expect(next.map((s) => s.type)).toEqual(['user_input', 'thought', 'model_output', 'user_input']);
+    expect(next[1]).toMatchObject({ signature: 'signature-2' });
+  });
+
   it('supports submit-tool structured mode (fast path and validation retry)', async () => {
     const schema = {
       type: 'object',
@@ -344,6 +408,50 @@ describe('GeminiRunner execution', () => {
     expect(res.status).toBe('ok');
     expect(res.result).toEqual({ count: 12 });
     expect(calls[0]!.response_format).toMatchObject({ type: 'text', mime_type: 'application/json' });
+  });
+
+  it.each([1, 3])('never retries a billed turn if onUsage fails (maxTurns=%i)', async (maxTurns) => {
+    const { client, calls } = makeMockClient([
+      { status: 'completed', output_text: 'done', usage: { total_input_tokens: 9, total_output_tokens: 4 } },
+    ]);
+    const { req } = makeReq({
+      onUsage() {
+        throw new Error('network');
+      },
+    });
+    const result = await new GeminiRunner({ client, maxTurns, retryDelayMs: 0 }).run(req);
+    expect(calls).toHaveLength(1);
+    expect(result).toMatchObject({
+      status: 'null',
+      error: 'error: network',
+      turns: 1,
+      usage: { input_tokens: 9, output_tokens: 4 },
+    });
+  });
+
+  it('reports cancellation if the last allowed tool aborts the run', async () => {
+    const { client, calls } = makeMockClient([
+      {
+        status: 'requires_action',
+        steps: [{ type: 'function_call', name: 'lookup', id: 'lookup-1', arguments: {} }],
+      },
+    ]);
+    const { req, controller } = makeReq();
+    req.tools = [
+      {
+        name: 'lookup',
+        description: 'Find a match',
+        write: false,
+        inputSchema: { type: 'object', properties: {} },
+        async run() {
+          controller.abort();
+          return 'done';
+        },
+      },
+    ];
+    const result = await new GeminiRunner({ client, maxTurns: 1 }).run(req);
+    expect(calls).toHaveLength(1);
+    expect(result).toMatchObject({ status: 'skipped', error: 'aborted', turns: 1, result: null });
   });
 
   it('retries once on transient 429/5xx errors and fails cleanly on 400', async () => {

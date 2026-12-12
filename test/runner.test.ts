@@ -599,6 +599,39 @@ describe('AnthropicRunner: structured final (stage 2)', () => {
     expect(logs.join('\n')).toContain('bio');
   });
 
+  it('retries formatting from the completed transcript without repeating a tool or an invalid reply', async () => {
+    const lookup = vi.fn(async () => 'one match');
+    const { client, bodies } = scripted([
+      reply([toolUse('lookup-1', 'lookup', {})], 'tool_use'),
+      reply([text('notes')], 'end_turn'),
+      apiError(503, 'overloaded_error', 'busy'),
+      reply([text('{"count":"invalid"}')], 'end_turn'),
+      reply([text('{"count":1,"items":[]}')], 'end_turn'),
+    ]);
+    const { req, usages } = makeReq({
+      schema,
+      tools: [
+        {
+          name: 'lookup',
+          description: 'Find a match',
+          write: false,
+          inputSchema: { type: 'object', properties: {} },
+          run: lookup,
+        },
+      ],
+    });
+    const res = await runnerFor(client).run(req);
+    expect(res).toMatchObject({ status: 'ok', result: { count: 1, items: [] }, turns: 4 });
+    expect(usages).toHaveLength(4);
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(bodies).toHaveLength(5);
+    for (const body of bodies.slice(2)) {
+      expect(body.tool_choice).toEqual({ type: 'none' });
+      expect(body.messages).toEqual(bodies[2].messages);
+      expect(body.messages[2].content[0]).toMatchObject({ type: 'tool_result', tool_use_id: 'lookup-1' });
+    }
+  });
+
   it('429 during stage 2 → one retry of the same parse request', async () => {
     const { client, bodies } = scripted([
       reply([text('notes')], 'end_turn'),

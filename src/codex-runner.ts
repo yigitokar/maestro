@@ -8,8 +8,9 @@ import { promisify } from 'node:util';
 import { CodexAppServerUnavailable, executeCodexAppServer } from './codex-app-server.js';
 import { type CodexToolBridge, startCodexToolBridge } from './codex-tool-mcp.js';
 import { childGitEnv } from './git-env.js';
+import { toStructuredOutputSchema, validateValue } from './output-schema.js';
 import { checkPdfInputs } from './pdf-input.js';
-import { toStructuredOutputSchema, validateValue, WRITER_COMMIT_INSTRUCTION } from './runner.js';
+import { WRITER_COMMIT_INSTRUCTION } from './system-prompt.js';
 import { READ_TOOL_NAMES, WRITE_TOOL_NAMES } from './tools.js';
 import {
   type AgentRunner,
