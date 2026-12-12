@@ -498,7 +498,13 @@ export function run(opts: RunOptions): RunHandle {
         frame.phase = title;
         emit(withDefined({ type: 'phase', runId, title, group: frame.group }));
       },
-      workflow: (ref, wfArgs) => workflowHook(frame, ref, wfArgs),
+      workflow: (ref, wfArgs) => {
+        // A sibling can throw synchronously before Promise.all sees this child. Observe rejection
+        // immediately, but return the original promise so an awaiting caller still sees the error.
+        const child = workflowHook(frame, ref, wfArgs);
+        child.catch(() => {});
+        return child;
+      },
       budget: budget!.view(),
       checkItems: (count, where) => scheduler!.checkItems(count, where),
       // spec Seviye 1: the script hears how many items dropped; Seviye 4 "No silent caps".

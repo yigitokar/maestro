@@ -1,7 +1,8 @@
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Budget } from '../src/budget.js';
 import { hashCall, makeKey, readEntries } from '../src/journal.js';
@@ -52,6 +53,39 @@ describe('run context boundaries', () => {
     const hash = hashCall('same');
     expect(checkpoint).toEqual({ keys: [makeKey(hash, 0), makeKey(hash, 1)], reserved: 2, running: 0 });
     expect(budget.inflight()).toBe(0);
+  });
+
+  it('observes an orphaned workflow when a sibling throws before Promise.all can attach', async () => {
+    await writeFile(
+      path.join(cwd, 'child.js'),
+      `export const meta = { name: 'child', description: 'd' }; return 42;`,
+    );
+    const handle = start({
+      runner: new FakeRunner(),
+      budget: 1,
+      script: `export const meta = { name: 'parent', description: 'd' };
+        const child = workflow({ scriptPath: 'child.js' });
+        try { await Promise.all([child, agent('B')]); }
+        catch (e) { return { code: e.code, child }; }`,
+    });
+    const result = (await handle.promise) as { code: string; child: Promise<unknown> };
+    expect(result.code).toBe('budget_exceeded');
+    // Leave it unobserved for a turn so Node reports an unhandled rejection to Vitest on regression.
+    await setImmediate();
+    await expect(result.child).rejects.toMatchObject({ code: 'run_stopped' });
+  });
+
+  it('still propagates a child script failure to an awaiting parent', async () => {
+    await writeFile(
+      path.join(cwd, 'child.js'),
+      `export const meta = { name: 'child', description: 'd' }; throw new Error('child failed');`,
+    );
+    const handle = start({
+      runner: new FakeRunner(),
+      script: `export const meta = { name: 'parent', description: 'd' };
+        return await workflow({ scriptPath: 'child.js' });`,
+    });
+    await expect(handle.promise).rejects.toThrow('child failed');
   });
 
   it('scopes stop, skip and steering to one handle when concurrent runs share a runner and agent IDs', async () => {
