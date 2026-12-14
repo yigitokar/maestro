@@ -5,7 +5,9 @@
 **Maestro runs a team of AI agents from one JavaScript file.** Each agent starts with a fresh context. Your code decides which agents run in parallel, how to check their answers, and what to pass to the next step.
 
 <!-- SWARM emote by rayfung2015 https://7tv.app/emotes/01M9R8BVCKRXK22H9XV92D2Q7Z -->
-[<img src=".github/assets/swarm.gif" width="105" align="middle" alt=""> &nbsp;▶ xQc · Swarm it (0:17)](https://www.twitch.tv/xqc/clip/BeautifulGoldenClintmullinsChefFrank-HmgL1MAUF2wMgMlB)
+[<img src=".github/assets/swarm.gif" width="105" align="middle" alt="Watch xQc call for a swarm">][swarm] &nbsp;[▶ xQc · Swarm it (0:17)][swarm]
+
+[swarm]: https://www.twitch.tv/xqc/clip/BeautifulGoldenClintmullinsChefFrank-HmgL1MAUF2wMgMlB
 
 The design and the contracts are in [docs/spec.md](docs/spec.md) (v0.3.2, written in Turkish). The decisions taken where the spec leaves a point open are in [docs/decisions.md](docs/decisions.md) (written in Turkish). The skill that teaches the model to write scripts is in [skill/SKILL.md](skill/SKILL.md).
 
