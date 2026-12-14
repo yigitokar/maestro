@@ -167,10 +167,11 @@ The server exits when its client disconnects or is gone. Runs in progress are st
 
 | Variable | Used for |
 |---|---|
-| `ANTHROPIC_API_KEY` | The Claude runner. |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | The Claude runner. |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | The Gemini runner (`--runner gemini` and Gemini models in `--runner auto`). |
 | `AI_GATEWAY_API_KEY` | The Vercel AI Gateway runner (`--runner gateway`). |
 | `OPENAI_API_KEY` | The OpenAI runner (`--runner openai`). |
+| `CODEX_APP_RUNTIME_CLI_PATH` | The Codex CLI that `maestro discuss` uses when `.maestro/discuss.json` sets `"codex": "desktop"`. |
 
 ## Exit status
 
