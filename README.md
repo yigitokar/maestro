@@ -1,8 +1,11 @@
 # Maestro
 
-> **Documentation:** [docs.careresearch.ai/maestro](https://docs.careresearch.ai/maestro). Start with the [Quickstart](https://docs.careresearch.ai/maestro/quickstart). On npm: `maestro-workflows`.
+[**Docs**](https://docs.careresearch.ai/maestro) · [Quickstart](https://docs.careresearch.ai/maestro/quickstart) · [Examples](#examples) · [CLI](https://docs.careresearch.ai/maestro/cli) · [npm](https://www.npmjs.com/package/maestro-workflows)
 
-Maestro is a multi-agent orchestration layer. The control flow is in code and the reasoning is in the agents: a deterministic JavaScript script calls agents that each start with a clean context, merges their results, puts them to a vote and fans them out again. The main agent writes the script. A plain runtime executes it, not an LLM.
+**Maestro runs a team of AI agents from one JavaScript file.** Each agent starts with a fresh context. Your code decides which agents run in parallel, how to check their answers, and what to pass to the next step.
+
+<!-- SWARM emote by rayfung2015 https://7tv.app/emotes/01M9R8BVCKRXK22H9XV92D2Q7Z -->
+[<img src=".github/assets/swarm.gif" width="105" align="middle" alt=""> &nbsp;▶ xQc · Swarm it (0:17)](https://www.twitch.tv/xqc/clip/BeautifulGoldenClintmullinsChefFrank-HmgL1MAUF2wMgMlB)
 
 The design and the contracts are in [docs/spec.md](docs/spec.md) (v0.3.2, written in Turkish). The decisions taken where the spec leaves a point open are in [docs/decisions.md](docs/decisions.md) (written in Turkish). The skill that teaches the model to write scripts is in [skill/SKILL.md](skill/SKILL.md).
 
