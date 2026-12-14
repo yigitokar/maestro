@@ -164,9 +164,9 @@ return await agent('go', { model: 'gemini-4-hydrogen' });`,
       cases: [{ id: 'one' }],
     });
     expect(sentModels).toEqual(['gemini-4-carbon']);
-    // 1M input tokens on gemini-4-carbon; the requested gemini-4-hydrogen would be $0.50.
-    expect(record.cases[0]?.estimatedCostUsd).toBe(2.5);
-    expect(record.summary.estimatedCostUsd).toBe(2.5);
+    // 1M input tokens on gemini-4-carbon; the requested gemini-4-hydrogen would be $1.50.
+    expect(record.cases[0]?.estimatedCostUsd).toBe(4);
+    expect(record.summary.estimatedCostUsd).toBe(4);
 
     // The same run as an older Maestro wrote it: no model on agent_end, so the requested model is priced.
     const runId = record.cases[0]!.runId;
@@ -178,9 +178,9 @@ return await agent('go', { model: 'gemini-4-hydrogen' });`,
       if (event.type === 'agent_end') delete event.model;
       return JSON.stringify(event);
     });
-    expect((await diffEvalRuns(stateDir, runId, runId)).costUsd.costA).toBe(2.5);
+    expect((await diffEvalRuns(stateDir, runId, runId)).costUsd.costA).toBe(4);
     await writeFile(eventsFile, `${legacy.join('\n')}\n`);
-    expect((await diffEvalRuns(stateDir, runId, runId)).costUsd.costA).toBe(0.5);
+    expect((await diffEvalRuns(stateDir, runId, runId)).costUsd.costA).toBe(1.5);
   });
 
   it('holds together with six-decimal rounding and with the journal fallback for a log without run_start', async () => {
@@ -205,10 +205,10 @@ return await agent('go ' + args, { model: 'gemini-4-hydrogen' });`,
         { id: 'c', args: 3 },
       ],
     });
-    // Per case, 4 input and 1 cached token on the recorded gemini-4-carbon: $0.00001025. The requested
-    // gemini-4-hydrogen would be $0.00000205, so [0.000002 x3] and 0.000006.
-    expect(record.cases.map((c) => c.estimatedCostUsd)).toEqual([0.00001, 0.00001, 0.00001]);
-    expect(record.summary.estimatedCostUsd).toBe(0.000031);
+    // Per case, 4 input and 1 cached token on the recorded gemini-4-carbon: $0.0000162. The requested
+    // gemini-4-hydrogen would be $0.000006075, so [0.000006 x3] and 0.000018.
+    expect(record.cases.map((c) => c.estimatedCostUsd)).toEqual([0.000016, 0.000016, 0.000016]);
+    expect(record.summary.estimatedCostUsd).toBe(0.000049);
 
     // Without run_start the events are not read for cost, whatever model they carry.
     const stateDir = path.join(cwd, '.maestro');
@@ -222,20 +222,20 @@ return await agent('go ' + args, { model: 'gemini-4-hydrogen' });`,
     );
     const diff = await diffEvalRuns(stateDir, runA, runB);
     expect(diff.tokens).toMatchObject({ totalA: 5, totalB: 5 });
-    expect(diff.costUsd).toEqual({ costA: null, costB: 0.00001, delta: null });
+    expect(diff.costUsd).toEqual({ costA: null, costB: 0.000016, delta: null });
   });
 
   it('prices a routed call at what its runner reported, not at the requested model', async () => {
     const record = await runEval({
       cwd: await tmp(),
       runner: new RoutingRunner({
-        route: () => new ReportingRunner('gemini-4-carbon', () => MILLION_INPUT),
+        route: () => new ReportingRunner('gemini-4-hydrogen', () => MILLION_INPUT),
       }),
       script: `export const meta = { name: 'custom-route', description: 'd' }; return await agent('go');`,
       cases: [{ id: 'one' }],
     });
     // The run's default claude-opus-5-5 would be $4.00.
-    expect(record.summary.estimatedCostUsd).toBe(2.5);
+    expect(record.summary.estimatedCostUsd).toBe(1.5);
   });
 
   it('gives no estimate for a call whose runner could not name the model, instead of guessing one', async () => {
@@ -246,7 +246,7 @@ return await agent('go ' + args, { model: 'gemini-4-hydrogen' });`,
 return [await agent('known', { model: 'gemini-4-hydrogen' }), await agent('unknown')];`,
       cases: [{ id: 'one' }],
     });
-    // Both requested models are priced ($0.50 and $4.00), so a guess would have produced a number.
+    // Both requested models are priced ($1.50 and $4.00), so a guess would have produced a number.
     expect(record.summary.tokens.input).toBe(2_000_000);
     expect(record.cases[0]?.estimatedCostUsd).toBeNull();
     expect(record.summary.estimatedCostUsd).toBeNull();

@@ -67,7 +67,7 @@ describe('eval helpers', () => {
   it('estimates USD cost for known Claude and Gemini models and returns null for unknown models', () => {
     const usage = { input_tokens: 1_000_000, output_tokens: 100_000, cache_read_input_tokens: 500_000 };
     expect(estimateCostUsd(usage, 'claude-sonnet-5-5')).toBeCloseTo(3.05, 4);
-    expect(estimateCostUsd(usage, 'google/gemini-4-hydrogen')).toBeCloseTo(0.825, 4);
+    expect(estimateCostUsd(usage, 'google/gemini-4-hydrogen')).toBeCloseTo(2.2875, 4);
     expect(estimateCostUsd(usage, 'unknown-local-model')).toBeNull();
   });
 });
@@ -84,22 +84,22 @@ return await Promise.all([agent('first', { model: args.model }), agent('second')
       cases: [{ id: 'mixed', args: { model: 'gemini-4-hydrogen' } }],
     };
     const mixed = await runEval(opts);
-    expect(mixed.cases[0]?.estimatedCostUsd).toBe(4.5);
-    expect(mixed.summary.estimatedCostUsd).toBe(4.5);
+    expect(mixed.cases[0]?.estimatedCostUsd).toBe(5.5);
+    expect(mixed.summary.estimatedCostUsd).toBe(5.5);
     const extra = { id: 'other', args: { model: 'other-model' } };
     const cases = [...opts.cases, extra];
     const unknown = await runEval({ ...opts, cases });
-    expect(unknown.cases.map((c) => c.estimatedCostUsd)).toEqual([4.5, null]);
+    expect(unknown.cases.map((c) => c.estimatedCostUsd)).toEqual([5.5, null]);
     expect(unknown.summary.estimatedCostUsd).toBeNull();
     const replay = await runEval({ ...opts, cases, fromEvalId: unknown.evalId });
     expect(replay.summary.journalCacheHits).toBe(4);
     expect(replay.summary.estimatedCostUsd).toBe(0);
     const custom = await runEval({ ...opts, cases, prices: { 'other-model': { input: 1, output: 0 } } });
-    expect(custom.summary.estimatedCostUsd).toBe(9.5);
+    expect(custom.summary.estimatedCostUsd).toBe(10.5);
   });
 
   it.each([
-    [class GeminiRunner extends FakeRunner {}, 0.5, 'gemini-4-hydrogen'],
+    [class GeminiRunner extends FakeRunner {}, 1.5, 'gemini-4-hydrogen'],
     [class CodexRunner extends FakeRunner {}, null, '(runner default)'],
   ] as const)('resolves the implicit model for %s', async (Runner, cost, model) => {
     const cwd = await tmp();
@@ -135,8 +135,8 @@ return await Promise.all([agent('first', { model: args.model }), agent('second')
       ],
     });
     const stored = await readEvalRecord(path.join(cwd, '.maestro'), record.evalId);
-    expect(stored.cases.map((c) => c.estimatedCostUsd)).toEqual([0.3, 0.000001, 0.000001]);
-    expect(stored.summary.estimatedCostUsd).toBe(0.300001);
+    expect(stored.cases.map((c) => c.estimatedCostUsd)).toEqual([0.9, 0.000002, 0.000002]);
+    expect(stored.summary.estimatedCostUsd).toBe(0.900003);
   });
 
   it('uses journal usage and unknown pricing without a run_start', async () => {
