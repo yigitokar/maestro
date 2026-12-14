@@ -77,6 +77,7 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
   'claude-sonnet-5-5': { input: 2, cacheWrite: 2.5, cacheRead: 0.1, output: 10 },
   'claude-haiku-5-5': { input: 0.1, cacheWrite: 0.125, cacheRead: 0.01, output: 0.5 },
   'gemini-4-carbon': { input: 2.5, cacheWrite: 2.5, cacheRead: 0.25, output: 15 },
+  'gemini-4-neon': { input: 3, cacheWrite: 3, cacheRead: 0.15, output: 15 },
   'gemini-4-argon': { input: 1.25, cacheWrite: 1.25, cacheRead: 0.125, output: 10 },
   'gemini-4-hydrogen': { input: 0.5, cacheWrite: 0.5, cacheRead: 0.05, output: 3 },
   'gemini-3.5-flash-lite': { input: 0.1, cacheWrite: 0.1, cacheRead: 0.01, output: 0.4 },
