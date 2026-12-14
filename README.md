@@ -138,7 +138,7 @@ const result = await run({ scriptPath: 'review.js', runner: new GeminiRunner() }
 
 `GeminiRunner({ apiKey?, model?, maxTurns?, maxTokens?, structuredMode?, store? })` uses Google's Interactions API through `@google/genai`. It keeps the step history on the client (`store: false` by default), so repository contents are not retained on Google's side, and it carries thought signatures across turns.
 
-- **Model.** `new GeminiRunner({ model })` overrides the model of every agent it runs. Otherwise the agent's model is sent. A Claude model, such as Maestro's default, is not sent to Gemini: the runner falls back to `gemini-4-hydrogen`, as Codex falls back to its own default. Supported: `gemini-4-carbon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite` and `gemma-4-31b-it`. A `google/` prefix is stripped.
+- **Model.** `new GeminiRunner({ model })` overrides the model of every agent it runs. Otherwise the agent's model is sent. A Claude model, such as Maestro's default, is not sent to Gemini: the runner falls back to `gemini-4-hydrogen`, as Codex falls back to its own default. Supported: `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite` and `gemma-4-31b-it`. A `google/` prefix is stripped.
 - **Effort.** `low`, `medium` and `high` map to Gemini's `thinking_level`; `xhigh` and `max` are sent as `high`.
 - **Schema answers.** `two-stage` (default), `submit-tool` or `single-stage`, through `--structured-mode` or `structuredMode`.
 - **PDFs.** An agent's `pdfs` option (base64 PDF files) is sent to Gemini as document blocks before the prompt. The other runners reject it. See [Runners](docs/maestro/runners.md#pdf-documents).

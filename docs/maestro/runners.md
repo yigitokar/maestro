@@ -112,7 +112,7 @@ maestro mcp --runner gemini --model gemini-4-carbon
 
 `GeminiRunner` uses the official `@google/genai` Interactions API with client-side step history (`store: false` by default), preserving thought signatures across turns while keeping repo contents off remote retention.
 
-- **Model.** Defaults to `gemini-4-hydrogen` when `--model` is omitted (Maestro's Claude default is ignored, like Codex). Supports `gemini-4-carbon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`, `gemma-4-31b-it`, and strips an optional `google/` prefix.
+- **Model.** Defaults to `gemini-4-hydrogen` when `--model` is omitted (Maestro's Claude default is ignored, like Codex). Supports `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`, `gemma-4-31b-it`, and strips an optional `google/` prefix.
 - **Effort.** `low`, `medium` and `high` map directly to Gemini `thinking_level`; `xhigh` and `max` map to `high`.
 - **Structured answers.** Supports `two-stage` (default), `submit-tool`, and `single-stage` via `--structured-mode` or `new GeminiRunner({ structuredMode })`.
 - **PDF input.** A node's `pdfs` option sends PDF documents inline. See [PDF documents](#pdf-documents).
