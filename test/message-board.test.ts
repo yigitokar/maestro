@@ -169,7 +169,7 @@ describe('shared message boards', () => {
     expect(report.boards![0]!.posts).toHaveLength(5);
     expect(report.boards![0]!.posts[0]).toMatchObject({ id: 4, readBy: [2], truncated: true });
     const md = formatInspectMarkdown(report);
-    expect(md).toContain('readers #2');
+    expect(md).toContain('Post 4 by #1 (api) · readers #2');
     expect(md).not.toContain('unrelated text');
     const full = await inspectRun(h.runDir, h.runId, { full: true });
     expect(full.boards![0]!.posts).toHaveLength(8);
@@ -208,6 +208,8 @@ describe('shared message boards', () => {
     expect(new Set(rows.map((row) => row.key)).size).toBe(5);
     const latest = await inspectRun(source.runDir, source.runId, { compact: true });
     expect(latest.boards).toMatchObject([{ attempt: 2, name: 'room', posts: [{ text: '2', readBy: [2] }] }]);
+    expect(latest.boards![0]!.members[0]).not.toHaveProperty('label');
+    expect(formatInspectMarkdown(latest)).toContain('Post 1 by #1 · readers #2');
     expect(latest.overview?.[2]?.board).toEqual('room');
     const firstKey = rows.find((r) => r.board)!.key;
     const previous = await inspectRun(source.runDir, source.runId, { selector: firstKey });

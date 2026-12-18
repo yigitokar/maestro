@@ -15,8 +15,8 @@ export interface BoardHistory {
   posts: Array<BoardPost & { t: number; readBy: number[] }>;
 }
 
-// Shared by inspect and the self-contained browser viewer. Keep this function free of
-// external references. One map belongs to one attempt, including when a run is resumed.
+// The standalone viewer embeds this function as source. Use only local bindings and
+// browser built-ins, including after compilation. Each map belongs to one attempt.
 export function recordBoardEvent(boards: Map<string, BoardHistory>, event: EventLogLine, attempt: number) {
   if (!('board' in event) || !event.board) return;
   const name = event.board;
@@ -26,14 +26,20 @@ export function recordBoardEvent(boards: Map<string, BoardHistory>, event: Event
     boards.set(name, board);
   }
   if (event.type === 'board_post') {
-    if (event.post && typeof event.post.text === 'string')
-      board.posts.push({ ...event.post, t: event.t, readBy: [] });
+    if (event.post && typeof event.post.text === 'string') {
+      const { id, agentId, text, label } = event.post;
+      const post: BoardHistory['posts'][number] = { id, agentId, text, t: event.t, readBy: [] };
+      if (label !== undefined) post.label = label;
+      board.posts.push(post);
+    }
     return;
   }
-  if (event.type === 'board_join' || event.type === 'agent_start') {
+  if (event.type === 'board_join' || event.type === 'agent_start' || event.type === 'agent_end') {
     const agentId = event.type === 'board_join' ? event.agentId : event.id;
     if (!board.members.some((m) => m.agentId === agentId)) {
-      board.members.push({ agentId, label: event.label, reads: 0, notices: 0 });
+      const member: BoardHistory['members'][number] = { agentId, reads: 0, notices: 0 };
+      if (event.label !== undefined) member.label = event.label;
+      board.members.push(member);
     }
   } else if (event.type === 'board_read' || event.type === 'board_notice') {
     const member = board.members.find((m) => m.agentId === event.agentId);

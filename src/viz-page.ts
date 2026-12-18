@@ -393,7 +393,7 @@ const SCRIPT = `
       } else if (l.type === 'agent_end') {
         var e = a.agents[l.id];
         if (!e) {
-          e = { id: l.id, key: l.key, label: l.label, phase: l.phase, group: l.group, start: l.t, running: null, prompt: null, attempt: a };
+          e = { id: l.id, key: l.key, label: l.label, phase: l.phase, group: l.group, board: l.board, start: l.t, running: null, prompt: null, attempt: a };
           a.agents[l.id] = e;
           a.order.push(l.id);
           noteLane(a, l.group, l.phase).agents.push(e);

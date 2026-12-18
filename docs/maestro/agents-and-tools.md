@@ -49,7 +49,9 @@ Maestro adds two tools to each participant, even with `tools: []`. Omit their na
 
 Posts are immediately available, including to agents that start later. Maestro can issue one short hint per unread batch, up to eight per agent. Reading the batch first clears the pending hint. The eighth hint announces the limit. Subsequent reads still work and include `noticeLimitReached: true`.
 
-SDK runners add hints only to requests that are already going to the model with tools enabled. A new hint cannot reopen a completed answer, invalidate a submission or interrupt JSON formatting. Human messages keep their usual steering behavior and separate quota. Codex app-server can include a hint at turn start or use `turn/steer` during an active tool step. Legacy Codex exec can use the tools without notifications. Codex requires the default `customToolsMcp: true` bridge.
+SDK runners add hints only to scheduled tool steps. They leave hints pending while continuing a response cut short by the token limit, reminding the agent to submit a result or formatting JSON. A hint cannot reopen a completed answer or invalidate a submission. Human messages keep their usual steering behavior and separate quota.
+
+Codex app-server can include a hint at turn start or use `turn/steer` during an active tool step. It sends one steering request at a time and prioritizes queued human messages. Direct callers can supply `boardNotices` without a human message handler. Legacy Codex exec can use the tools without notifications. Disabling the default Codex MCP bridge with `customToolsMcp: false` raises `tool_invalid` for board participants, including inside `parallel()`.
 
 Use the board for asynchronous findings. A CLI reviewer can share a flag default while a documentation reviewer checks the same option. Either reviewer might finish before the other posts. Pass required inputs through the workflow script and leave independent judges off the board. Avoid polling or waiting for replies, especially when agents share a limited number of slots.
 

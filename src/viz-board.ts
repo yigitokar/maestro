@@ -88,8 +88,10 @@ export const BOARD_JS = `
       shownBoard = null;
       showBoard(true);
     }
-    if (shownBoard === a.boardRevision) return;
-    shownBoard = a.boardRevision;
+    // run_end can arrive in a later poll without any new board events.
+    var revision = a.boardRevision + (a.end ? ':ended' : ':live');
+    if (shownBoard === revision) return;
+    shownBoard = revision;
     var focused = host.contains(document.activeElement) && document.activeElement.id;
     host.replaceChildren();
     var total = 0;

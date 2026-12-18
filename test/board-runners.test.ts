@@ -2,14 +2,20 @@ import Anthropic from '@anthropic-ai/sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OpenAIRunner } from '../src/openai-runner.js';
 import { RunContext } from '../src/run-context.js';
-import { AnthropicRunner, type StructuredMode, SUBMIT_RESULT_TOOL_NAME } from '../src/runner.js';
+import {
+  AnthropicRunner,
+  CONTINUE_MESSAGE,
+  type StructuredMode,
+  SUBMIT_REMINDER_MESSAGE,
+  SUBMIT_RESULT_TOOL_NAME,
+} from '../src/runner.js';
 import type { RunRequest } from '../src/types.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
 const schema = { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] };
 const answer = { value: 'finished' };
-type Reply = string | { name: string; input?: object };
+type Reply = string | { name: string; input?: object } | { truncated: string };
 
 describe.each(['Anthropic', 'OpenAI'])('%s board notices', (provider) => {
   // Post while a provider request is in flight. Drive the real SDK and tool loop up to the
@@ -40,8 +46,10 @@ describe.each(['Anthropic', 'OpenAI'])('%s board notices', (provider) => {
       if (idx === publishAt) {
         await writer.board!.tools.find((t) => t.name === 'board_post')!.run({ text: 'peer-payload' }, req);
       }
-      const reply = replies[idx];
-      if (reply === undefined) throw new Error('Unexpected turn');
+      const step = replies[idx];
+      if (step === undefined) throw new Error('Unexpected turn');
+      const truncated = typeof step !== 'string' && 'truncated' in step;
+      const reply = truncated ? step.truncated : step;
       const usage = { input_tokens: 1, output_tokens: 1 };
       if (provider === 'Anthropic') {
         return Response.json({
@@ -50,7 +58,7 @@ describe.each(['Anthropic', 'OpenAI'])('%s board notices', (provider) => {
           role: 'assistant',
           model: req.model,
           usage,
-          stop_reason: typeof reply === 'string' ? 'end_turn' : 'tool_use',
+          stop_reason: truncated ? 'max_tokens' : typeof reply === 'string' ? 'end_turn' : 'tool_use',
           content: [
             typeof reply === 'string'
               ? { type: 'text', text: reply }
@@ -59,7 +67,8 @@ describe.each(['Anthropic', 'OpenAI'])('%s board notices', (provider) => {
         });
       }
       return Response.json({
-        status: 'completed',
+        status: truncated ? 'incomplete' : 'completed',
+        ...(truncated && { incomplete_details: { reason: 'max_output_tokens' } }),
         usage,
         output: [
           typeof reply === 'string'
@@ -88,6 +97,10 @@ describe.each(['Anthropic', 'OpenAI'])('%s board notices', (provider) => {
       });
       expect(bodies).toHaveLength(replies.length);
       expect(bodies.join('')).not.toContain('New peer findings');
+      // Suppressed hints must not use up a notice or advance the read cursor.
+      const step = replies[publishAt]!;
+      const alreadyRead = typeof step !== 'string' && 'name' in step && step.name === 'board_read';
+      expect(reader.board!.notices.pending()).toBe(!alreadyRead);
       return bodies;
     } finally {
       await context.unregister(0);
@@ -110,6 +123,20 @@ describe.each(['Anthropic', 'OpenAI'])('%s board notices', (provider) => {
   it('drops a stale hint when a tool read already returned the post', async () => {
     const requests = await exercise([{ name: 'board_read' }, 'done'], 0);
     expect(requests[1]).toContain('peer-payload');
+  });
+
+  it.each(['do', ''])('keeps the continuation request focused after the prefix "%s"', async (prefix) => {
+    const bodies = await exercise([{ truncated: prefix }, 'done'.slice(prefix.length)], 0);
+    expect(bodies[1]).toContain(CONTINUE_MESSAGE);
+  });
+
+  it('does not mix a board hint into the one allowed submission reminder', async () => {
+    const bodies = await exercise(
+      ['unfinished', { name: SUBMIT_RESULT_TOOL_NAME, input: answer }],
+      0,
+      'submit-tool',
+    );
+    expect(bodies[1]).toContain(SUBMIT_REMINDER_MESSAGE);
   });
 
   it('keeps format-only retries free of notices', async () => {

@@ -21,6 +21,7 @@ import { acquireRunWriter } from './run-writer.js';
 import { AnthropicRunner } from './runner.js';
 import {
   type HostHooks,
+  isFatalScriptError,
   KNOWN_META_KEYS,
   type ParsedScript,
   parseScript,
@@ -327,6 +328,7 @@ export function run(opts: RunOptions): RunHandle {
 
     const turnUsage: Usage = { input_tokens: 0, output_tokens: 0 };
     let res: RunResult | undefined;
+    let configurationError: MaestroError | undefined;
     let status: EntryStatus = 'null';
     let result: unknown = null;
     let error: string | undefined;
@@ -398,7 +400,9 @@ export function run(opts: RunOptions): RunHandle {
             status = 'skipped';
             error = abortText();
           } else {
-            // Agent-level failure → null (null/throw table).
+            // Record failures and release the slot and worktree before propagating a
+            // runner configuration error through parallel() or pipeline().
+            if (e instanceof MaestroError && isFatalScriptError(e)) configurationError = e;
             status = 'null';
             error = errorText(e);
             emitLog(`agent ${o.label ?? key} failed: ${error}`, frame.group);
@@ -483,6 +487,7 @@ export function run(opts: RunOptions): RunHandle {
     }
     emit(withDefined({ type: 'agent_end', ...base, status, cached: false, usage, model: sentModel }));
     ctx.throwIfStopped();
+    if (configurationError) throw configurationError;
     return status === 'ok' ? copyValue(entry.result) : null;
   }
 

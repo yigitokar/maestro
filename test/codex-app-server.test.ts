@@ -380,6 +380,51 @@ describe('Codex app-server live transport', () => {
     expect(await runner().run(r.req)).toMatchObject({ status: 'skipped', usage: { output_tokens: 10 } });
   });
 
+  it('uses app-server for board notices without requiring a human message handler', async () => {
+    const { req } = request({
+      registerMessageHandler: undefined,
+      boardNotices: { pending: () => true, take: () => 'new findings' },
+    });
+    expect(await runner().run(req)).toMatchObject({ status: 'ok', result: 'done' });
+    expect(calls('turn/start')[0].params.input[0].text).toContain('new findings');
+    expect(calls('turn/steer')).toHaveLength(0);
+  });
+
+  it.each(['accepted', 'timed out', 'turn ended'])(
+    'serializes human steering behind a board hint (%s)',
+    async (outcome) => {
+      const finished = outcome === 'turn ended';
+      scenario({
+        events: [event('item/started', { item: { type: 'commandExecution', command: 'ls' } })],
+        holdUntilSteers: 2,
+        ignoreFirstSteer: outcome === 'timed out',
+        ...(finished && { ignoreSteer: true, finishAfterIgnoredSteerMs: 60 }),
+      });
+      // Queue the human instruction immediately after the hint is sent, before any response.
+      let hintSent!: () => void;
+      const hint = new Promise<void>((resolve) => {
+        hintSent = resolve;
+      });
+      const take = vi
+        .fn()
+        .mockReturnValueOnce(undefined)
+        .mockImplementationOnce(() => {
+          hintSent();
+          return 'new findings';
+        });
+      const { req, ready } = request({ boardNotices: { pending: () => true, take } });
+      const result = runner({ steerTimeoutMs: 250 }).run(req);
+      const send = await ready;
+      await hint;
+      const human = send('check the UI');
+      if (finished) await expect(human).rejects.toThrow('ended before message delivery');
+      else await expect(human).resolves.toBeUndefined();
+      expect(await result).toMatchObject({ status: 'ok', result: 'done' });
+      const texts = calls('turn/steer').map((call) => call.params.input[0].text);
+      expect(texts).toEqual(finished ? ['new findings'] : ['new findings', 'check the UI']);
+    },
+  );
+
   it('only steers an active tool step for a new board notice', async () => {
     const take = vi.fn().mockReturnValueOnce(undefined).mockReturnValue('new findings');
     scenario({
@@ -435,9 +480,36 @@ describe('Codex app-server live transport', () => {
 
   it('reports a disabled board bridge before starting Codex', async () => {
     const { req } = request({ board: 'api' });
-    const result = await runner({ customToolsMcp: false }).run(req);
-    expect(result).toMatchObject({ status: 'null', error: expect.stringContaining('customToolsMcp') });
+    await expect(runner({ customToolsMcp: false }).run(req)).rejects.toMatchObject({
+      code: 'tool_invalid',
+      message: expect.stringContaining('customToolsMcp'),
+    });
   });
+
+  it.each(['parallel', 'pipeline'])(
+    'surfaces a disabled board bridge through %s() and records the failure',
+    async (method) => {
+      const body = method === 'parallel' ? 'parallel([check])' : 'pipeline([1], check)';
+      const handle = run({
+        cwd,
+        runner: runner({ customToolsMcp: false }),
+        script: `export const meta={name:'bridge',description:'invalid board configuration'};
+        const check=()=>agent('check',{board:'api'});
+        return ${body};`,
+      });
+      await expect(handle.promise).rejects.toMatchObject({
+        code: 'tool_invalid',
+        message: expect.stringContaining('customToolsMcp'),
+      });
+      expect(handle.liveAgents()).toEqual([]);
+      const row = JSON.parse(await readFile(path.join(handle.runDir, 'journal.jsonl'), 'utf8'));
+      expect(row).toMatchObject({
+        status: 'null',
+        board: 'api',
+        error: expect.stringContaining('customToolsMcp'),
+      });
+    },
+  );
 
   it('continues to serve custom tools through the file-queue MCP bridge', async () => {
     scenario({ mcpCalls: [{ name: 'custom_echo', arguments: { text: 'hello' } }] });

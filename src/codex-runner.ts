@@ -353,6 +353,13 @@ export class CodexRunner implements AgentRunner {
         'write_tool_without_isolation',
       );
     }
+    const bridgeEnabled = this.opts.customToolsMcp !== false;
+    if (!bridgeEnabled && req.board !== undefined) {
+      throw new MaestroError(
+        'Shared boards require the Codex custom tool bridge (customToolsMcp: true).',
+        'tool_invalid',
+      );
+    }
     const model = this.opts.model ?? (req.model.startsWith('claude-') ? undefined : req.model);
     const st = new RunState(req, model);
     if (req.signal.aborted) return st.done(null, 'skipped', { error: 'aborted' });
@@ -367,10 +374,6 @@ export class CodexRunner implements AgentRunner {
         }
       }
       const customTools = [...customByName.values()];
-      const bridgeEnabled = this.opts.customToolsMcp !== false;
-      if (!bridgeEnabled && req.board !== undefined) {
-        throw new Error('Shared boards require the Codex custom tool bridge (customToolsMcp: true).');
-      }
       if (customTools.length > 0 && !bridgeEnabled) {
         req.log(
           `Codex cannot use custom tools (${customTools.map((t) => t.name).join(', ')}); it uses its own shell tools instead.`,
@@ -379,7 +382,7 @@ export class CodexRunner implements AgentRunner {
 
       tempDir = await mkdtemp(path.join(os.tmpdir(), 'maestro-codex-'));
       const outputPath = path.join(tempDir, 'last.txt');
-      const wantsLive = !!req.registerMessageHandler;
+      const wantsLive = !!(req.registerMessageHandler || req.boardNotices);
       let live = wantsLive && !this.opts.ignoreUserConfig && !this.opts.extraArgs?.length;
       if (wantsLive && !live) {
         req.onProgress?.({

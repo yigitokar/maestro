@@ -724,9 +724,10 @@ export function formatInspectMarkdown(report: InspectReport): string {
       '',
     );
     for (const post of board.posts) {
+      const label = post.label ? ` (${post.label.replace(/\s+/g, ' ')})` : '';
       const readers = post.readBy.map((id) => `#${id}`).join(', ') || 'none';
       lines.push(
-        `    Post ${post.id} by #${post.agentId} · readers ${readers} · ${JSON.stringify(post.text)}`,
+        `    Post ${post.id} by #${post.agentId}${label} · readers ${readers} · ${JSON.stringify(post.text)}`,
       );
     }
   }
