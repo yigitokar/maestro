@@ -14,6 +14,7 @@ import { EMPTY_TOOL_REGISTRY, loadCustomTools, type ToolRegistry } from './custo
 import { EVENT_LOG_PROMPT_CHARS, readEventLines } from './event-log.js';
 import { Isolation, type WorktreeLease } from './isolation.js';
 import { hashCall, Journal, makeKey, readEntries } from './journal.js';
+import { BOARD_INSTRUCTIONS, checkBoard } from './message-board.js';
 import { prepareReplaySeed, type ReplaySeed, type ReplaySpec, writeReplaySeed } from './replay.js';
 import { RunContext } from './run-context.js';
 import { acquireRunWriter } from './run-writer.js';
@@ -230,6 +231,7 @@ export function run(opts: RunOptions): RunHandle {
   let customTools: ToolRegistry = EMPTY_TOOL_REGISTRY;
   let runner: AgentRunner | undefined;
   const model = opts.model ?? DEFAULT_MODEL;
+  const warnedBoards = new Set<string>();
   const startedAt = Date.now();
   const warnUnknownMetaKeys = (meta: WorkflowMeta, group?: string): void => {
     const extra = unknownMetaKeys(meta);
@@ -256,7 +258,18 @@ export function run(opts: RunOptions): RunHandle {
     }
     const tools = buildTools(o.tools, o.isolation === 'worktree', customTools);
     const writer = tools.some((t) => t.write);
-    const hash = hashCall(prompt, o);
+    if (o.board !== undefined) {
+      checkBoard(o.board, tools);
+      if ((opts.resumeFromRunId || opts.replayFrom) && !warnedBoards.has(o.board)) {
+        warnedBoards.add(o.board);
+        emitLog(
+          `Board ${o.board} starts empty. Its agents run again and count toward the budget.`,
+          frame.group,
+        );
+      }
+    }
+    // Peer inputs depend on timing. A fresh key also keeps this attempt's blobs separate on resume.
+    const hash = hashCall(prompt, o.board === undefined ? o : { ...o, board: `${o.board}/${ctx.attemptId}` });
     const n = ctx.occurrences.next(hash);
     const key = makeKey(hash, n);
 
@@ -269,7 +282,13 @@ export function run(opts: RunOptions): RunHandle {
     }
     // Step 2: hits skip the cap, budget, worktree and slot. Both paths record the call
     // synchronously, before agent_start is emitted or parallel work can finish.
-    const fields = withDefined({ key, label: o.label, phase: o.phase ?? frame.phase, group: frame.group });
+    const fields = withDefined({
+      key,
+      label: o.label,
+      phase: o.phase ?? frame.phase,
+      group: frame.group,
+      board: o.board,
+    });
     if (hit) {
       if (hit.messages?.some((message) => message.status === 'delivered')) {
         emitLog(
@@ -298,8 +317,11 @@ export function run(opts: RunOptions): RunHandle {
     const writer = a.tools.some((t) => t.write);
     const isolated = o.isolation === 'worktree';
     const base = { runId, ...call };
-    const { control, signal, abortText } = ctx.register(call, lease.signal);
+    const { control, signal, abortText, board } = ctx.register(call, lease.signal);
+    if (board) a.tools.push(...board.tools);
     emit({ type: 'agent_start', ...base });
+    if (o.board)
+      emit(withDefined({ type: 'board_join', runId, board: o.board, agentId: id, label: o.label }));
     emit({ type: 'agent_status', runId, agent: control.snapshot() });
     recordPrompt(id, a.prompt, o, a.tools);
 
@@ -315,7 +337,14 @@ export function run(opts: RunOptions): RunHandle {
     // Step 4: worktree under the isolation mutex; no slot is held meanwhile (spec 3.4).
     if (isolated && !signal.aborted) {
       try {
-        wt = await getIsolation().open({ key, label: o.label, hash: a.hash, n: a.n, writer });
+        wt = await getIsolation().open({
+          key,
+          label: o.label,
+          hash: a.hash,
+          n: a.n,
+          writer,
+          preserveTip: !!board,
+        });
       } catch (e) {
         // Setup errors throw into the script. Publish the final status before agent_end.
         lease.release(false);
@@ -338,7 +367,8 @@ export function run(opts: RunOptions): RunHandle {
             return getRunner().run({
               prompt: a.prompt,
               ...(o.pdfs?.length ? { pdfs: o.pdfs } : {}),
-              system: systemPrompt({ cwd: agentCwd, writer }),
+              system: systemPrompt({ cwd: agentCwd, writer }) + (board ? `\n\n${BOARD_INSTRUCTIONS}` : ''),
+              ...(board ? { board: o.board, boardNotices: board.notices } : {}),
               tools: a.tools,
               schema: o.schema,
               model: o.model ?? model,
@@ -414,6 +444,7 @@ export function run(opts: RunOptions): RunHandle {
       index: id,
       hash: a.hash,
       n: a.n,
+      board: o.board,
       key,
       label: o.label,
       phase: call.phase,
@@ -467,6 +498,7 @@ export function run(opts: RunOptions): RunHandle {
         model: o.model,
         effort: o.effort,
         isolation: o.isolation,
+        board: o.board,
         tools: tools.map((t) => t.name),
         schema: o.schema !== undefined,
       }),

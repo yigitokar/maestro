@@ -395,7 +395,7 @@ async function runLoop(
       if (hasTools) carry = '';
     },
     pauseAfterTools() {
-      if (submitted !== undefined || inbox.hasPending) return true;
+      if (submitted !== undefined || inbox.hasPending || req.boardNotices?.pending()) return true;
       if (inbox.enabled && st.turns < maxTurns) waiting();
       return false;
     },
@@ -436,6 +436,9 @@ async function runLoop(
         submitReminded = false;
         submitted = undefined;
       }
+      // A peer can inform a scheduled turn, never request another turn or invalidate a submission.
+      const notice = req.boardNotices?.take();
+      if (notice) session.append(notice);
       return session.respond(maxTurns - st.turns);
     });
     if (signal.aborted) throw new Aborted();

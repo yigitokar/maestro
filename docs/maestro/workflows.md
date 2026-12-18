@@ -46,7 +46,7 @@ The block must be a pure literal: no variables, function calls, spreads or templ
 
 ### `agent(prompt, opts?)`
 
-Starts one agent with a clean context. Agents do not see each other; data moves between them only through your script.
+Starts one agent with a clean context. By default, data moves between agents through your script. Agents can opt into a [shared message board](/maestro/agents-and-tools#shared-message-boards) to exchange findings while they work.
 
 ```js
 const summary = await agent('Summarize what src/journal.ts does.')

@@ -74,13 +74,19 @@ handle.events.on('agent_end', (e) => console.error(e.label, e.status, e.usage.ou
 
 | Event | When |
 |---|---|
-| `agent_start` | An agent starts. Carries `id`, `key`, `label`, `phase`. |
+| `agent_start` | An agent starts. Carries `id`, `key`, `label`, `phase` and optional `board`. |
 | `agent_status` | A live snapshot changes. Carries `agent`, including public activity and usage. |
+| `board_join` | An agent joins a board. Carries `board`, `agentId` and optional `label`. |
+| `board_read` | A read returns. Carries `board`, `agentId`, `postIds` (possibly empty) and `hasMore`. |
+| `board_notice` | The runner takes a hint. Carries `board`, `agentId`, `remaining` and `status` (`issued` or `limit_reached`). A hint can go unread. |
+| `board_post` | A participant publishes to a [shared board](/maestro/agents-and-tools#shared-message-boards). Carries `board` and `post` with `id`, `agentId`, optional `label` and `text`. |
 | `agent_message` | A message is queued, delivered or failed. Carries `agentId` and the receipt plus message text. |
 | `agent_end` | An agent ends. Adds `status`, `cached` and `usage`, and for a live call `model`: the model ID the runner reported sending, `null` when it could not name the model, absent when it reported nothing. |
 | `phase` | The script calls `phase()`. |
 | `log` | The script calls `log()`, or Maestro reports something. |
 | `budget_tick` | Budget use changes. Carries `spent`, `total`, `remaining`. |
+
+Custom runners receive the board tools in `req.tools`. To support hints, call `req.boardNotices?.take()` immediately before an already scheduled tool-capable request. A returned string contains only a fixed hint. Get peer text through `board_read`. Keep hints separate from `registerMessageHandler` and skip them during final formatting.
 
 ## Runners
 
@@ -177,7 +183,7 @@ const outcome = await readOutcome(runDir);  // { ok, result } or { ok: false, er
 
 ## Replaying a run
 
-`replay()` forks an earlier run into a new run. Agents before a chosen node are served from the source run's journal, and that node and every agent after it run live. The source run directory is not changed, so the two runs can be compared.
+`replay()` forks an earlier run into a new run. Eligible calls before the chosen node reuse the source journal. The chosen node, later agents and all board participants run live. The source run directory is not changed, so the two runs can be compared.
 
 ```ts
 import { replay } from 'maestro-workflows';
@@ -191,7 +197,7 @@ const result = await handle.promise;
 | Option | Meaning |
 |---|---|
 | `fromRunId` | The source run. It must be stored under the same `stateDir`. Required. |
-| `from` | The node to run live from. Without it, every `ok` agent of the source run is copied and only agents without a cached answer run. |
+| `from` | The node to run live from. Without it, Maestro copies eligible `ok` calls. Board participants always run again. |
 
 `from` selects a node of the source run's last attempt, in this order:
 
@@ -205,7 +211,7 @@ When you supply `from`, Maestro checks the [call order of the last attempt](/mae
 
 An ambiguous label or key prefix fails and lists the indexes to use instead. A selector that matches nothing fails and lists some of the available nodes. Both fail before the new run directory is created.
 
-Without `script`, `scriptPath` or `name`, the source run's `script.js` is reused, and without `args`, its `args.json`. Pass an edited script to change a prompt or the graph without paying again for the agents before `from`. An agent whose prompt or options changed in the edited script no longer matches its cached answer and runs live. The new run must have its own id: a `runId` equal to `fromRunId` fails.
+Without `script`, `scriptPath` or `name`, the source run's `script.js` is reused, and without `args`, its `args.json`. Pass an edited script to change a prompt or the graph while reusing eligible calls before `from`. An agent whose prompt or options changed in the edited script no longer matches its cached answer and runs live. The new run must have its own id: a `runId` equal to `fromRunId` fails.
 
 `replay(opts)` is a wrapper around `run({ ...opts, replayFrom: { runId, from } })`. `run()` accepts `replayFrom` directly, but not together with `resumeFromRunId`.
 

@@ -232,6 +232,8 @@ export interface IsolationOptions {
 }
 
 export interface OpenSpec {
+  /** Keep the previous branch reachable when a live dependency forces a fresh run. */
+  preserveTip?: boolean;
   key: string;
   label?: string;
   hash: string;
@@ -330,7 +332,7 @@ export class Isolation {
         if (branch) {
           const tip = await existingBranchTip(ctx, branch);
           await this.freeBranch(ctx, worktrees, branch);
-          if (tip && tip !== baseSha && this.staleBranches.has(claimKey(branch))) {
+          if (tip && tip !== baseSha && (spec.preserveTip || this.staleBranches.has(claimKey(branch)))) {
             // The branch could contain manual commits. Keep its tip reachable before -B resets it.
             const saved = `refs/maestro/saved/${branch}/${tip}`;
             await git(ctx.toplevel, ['update-ref', saved, tip]);

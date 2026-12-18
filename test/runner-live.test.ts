@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { MessageBoard } from '../src/message-board.js';
 import { AnthropicRunner, type StructuredMode, SUBMIT_RESULT_TOOL_NAME } from '../src/runner.js';
 import type { AgentProgress, RunRequest, ToolDef } from '../src/types.js';
 
@@ -68,6 +69,35 @@ function fixture(steps: Step[], options: { maxTurns?: number; structuredMode?: S
 }
 
 describe('Anthropic live control', () => {
+  it('receives a board notice at a model boundary and retrieves peer content only as a tool result', async () => {
+    const board = new MessageBoard(() => {});
+    const ctx = { cwd: process.cwd(), signal: new AbortController().signal };
+    const author = board.join(1, 'api', ctx.signal);
+    const reader = board.join(2, 'tests', ctx.signal);
+    const f = fixture([
+      async () => {
+        await author.tools.find((t) => t.name === 'board_post')!.run({ text: 'Check the retry path' }, ctx);
+        return reply([toolUse('board_post', { text: 'Reviewing tests' })], 'tool_use');
+      },
+      () => reply([toolUse('board_read')], 'tool_use'),
+      () => reply([text('verified')]),
+    ]);
+    f.req.tools = reader.tools;
+    f.req.boardNotices = reader.notices;
+    const result = await f.runner.run(f.req);
+    expect(result).toMatchObject({ status: 'ok', result: 'verified', turns: 3 });
+    expect(f.bodies[1].messages.at(-1)).toMatchObject({
+      role: 'user',
+      content: expect.stringContaining('board_read'),
+    });
+    expect(JSON.stringify(f.bodies[1])).not.toContain('Check the retry path');
+    const block = f.bodies[2].messages.at(-1).content[0];
+    expect(block.type).toBe('tool_result');
+    expect(JSON.parse(block.content).posts).toEqual([
+      { id: 1, agentId: 1, label: 'api', text: 'Check the retry path' },
+    ]);
+  });
+
   it('adds messages received during a model request in order before a fresh answer', async () => {
     let first!: Promise<void>;
     let second!: Promise<void>;

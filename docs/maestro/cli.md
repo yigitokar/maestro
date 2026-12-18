@@ -84,7 +84,7 @@ Omit `codex` to use the executable on your shell path. The `desktop` setting use
 maestro replay <runId> [--from <node>] [script.js] [options]
 ```
 
-Time-travel replay: forks upstream `ok` cached agents from `<runId>` into a brand-new `runId` and re-executes live from `<node>` onward, leaving the original run directory untouched for comparison and audit. Select a node by unique label or unique key prefix, by index (`#index` or `index`), or by `phase:<title>` for the first node in that phase. Pass an edited `script.js` to iterate on prompts or graph logic without re-running expensive upstream LLM calls. Accepts the same runner, model, budget, args and directory flags as `maestro run`.
+Time-travel replay: forks upstream `ok` cached agents from `<runId>` into a brand-new `runId` and re-executes live from `<node>` onward, leaving the original run directory untouched for comparison and audit. Select a node by unique label or unique key prefix, by index (`#index` or `index`), or by `phase:<title>` for the first node in that phase. Pass an edited `script.js` to reuse eligible upstream calls. [Board participants](/maestro/agents-and-tools#shared-message-boards) always run again, including before `--from`. Accepts the same runner, model, budget, args and directory flags as `maestro run`.
 
 Call indexes start at zero. For example, `maestro replay <runId> --from '#1'` starts at the second call of the latest attempt, including calls served from cache. Quote the selector so the shell preserves the `#`. If Maestro cannot verify the [call order](/maestro/runs#time-travel-replay), wait for the run to finish or resume it first.
 
@@ -114,6 +114,8 @@ maestro inspect <runId> [label-or-key] [--compact] [--full] [--json] [--cwd <dir
 
 Produces a diagnostic summary designed for coding agents diagnosing failures without bloating their context window. With `--compact`, includes only failed (`null` / `skipped`) nodes with their prompt and schema previews, error, failed tool calls, raw/final text, and the most relevant upstream completed nodes (prioritizing upstream results referenced inside failing prompts). Pass `--full` for complete workflow arguments, recorded prompts, schemas and outputs. Markdown reports display recorded schemas in fenced JSON blocks. Older failures may have only an event preview. Agent counts and upstream state reflect the latest attempt, including cache hits. A label, `#index`, or key prefix selects from that attempt first, then from earlier rows if needed. Pass `--json` for structured output.
 
+For shared boards the report lists members, read calls, automatic notices and recent posts with their readers. `--compact` shows up to five posts per relevant board, the default shows up to twenty and `--full` includes all posts. Selecting a historical key shows its own attempt.
+
 Live instructions are sent through `WorkflowMessage` on the owning MCP connection or the library's `sendMessage` handle, not through a separate CLI process.
 
 ## `maestro eval`
@@ -128,7 +130,7 @@ maestro eval ls [--limit <n>] [--json] [--cwd <dir>] [--state-dir <dir>]
 
 Runs a workflow across a JSON or JSONL case dataset, grades each case via declarative `expect` rules (`equals`, `match`, `contains`, `notContains`, `regex`) or a custom ESM `--grader` module, and saves the eval record under `<state-dir>/evals/<evalId>/eval.json`.
 
-Pass `--from-eval <prevEvalId>` (optionally paired with `--from <node>`) to time-travel replay every matching case from an earlier eval run so unchanged upstream agents are served from cache. Compare any two eval runs—or two individual workflow `runId`s—with `maestro eval diff <run-a> <run-b>` to see score delta, fixed vs. regressed cases, token/cost delta, and `[CACHE HIT]` ratio.
+Pass `--from-eval <prevEvalId>` (optionally paired with `--from <node>`) to time-travel replay every matching case from an earlier eval run so eligible upstream agents are served from cache. Compare any two eval runs—or two individual workflow `runId`s—with `maestro eval diff <run-a> <run-b>` to see score delta, fixed vs. regressed cases, token/cost delta, and `[CACHE HIT]` ratio.
 
 Eval prices each live call at the model its runner reported sending, which the run records on the call's `agent_end` event. A model set on the runner itself (`new GeminiRunner({ model })`, `new CodexRunner({ model })`, a custom `route`) is therefore priced as what ran, not as what the workflow asked for. Codex on its configuration default runs on a model Maestro does not learn. The runner records that as `model: null`, and the call has no estimate, however it was routed to Codex. When no model was recorded at all, eval falls back to the requested model, resolved through default routing. That is the case for a custom runner that does not set `RunResult.model` and for runs recorded before the model was recorded. Journal cache hits cost zero. If any live tokens have an unknown or unpriced model, the case and suite estimates are `null`. Without a `run_start` event, eval uses live journal rows for token usage and reports `null` cost for nonzero usage. Case and suite costs are each rounded to six decimal places after summing. The summary and `eval ls` show the resolved default model or `(runner default)` when the runner chooses it internally. That label is worked out from the run's default model and the runner's class, not from the recorded calls, so it does not show a model set on the runner itself. The built-in `MODEL_PRICES` table is a reference snapshot in USD per million tokens. The programmatic `prices` option overrides entries by model ID.
 
@@ -140,7 +142,7 @@ The diff lists cases with edited arguments or expectations under **Changed Cases
 maestro viz <runId> [--port <n>] [--no-open] [--out <file.html>] [--widget] [--cwd <dir>] [--state-dir <dir>]
 ```
 
-Opens a run's timeline in the browser and follows it while it runs. See [Runs, resume and budget](/maestro/runs).
+Opens a run's timeline in the browser and follows it while it runs. Shared boards add a **Board** tab. Select a dot on an agent bar to jump to a post. See [Runs, resume and budget](/maestro/runs).
 
 ## `maestro gc`
 

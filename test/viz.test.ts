@@ -3,11 +3,13 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli.js';
 import { EVENT_LOG_FILE, EVENT_LOG_PROMPT_CHARS, EventLog, type EventLogLine } from '../src/event-log.js';
 import { FakeRunner } from '../src/testing/fake-runner.js';
 import { exportVizHtml, readEventLines, readSnapshot, serveViz } from '../src/viz.js';
+import { BOARD_JS } from '../src/viz-board.js';
 import { scriptJson, vizPage } from '../src/viz-page.js';
 import { run } from '../src/workflow.js';
 
@@ -287,6 +289,44 @@ describe('export', () => {
     const boot = JSON.parse(html.split('window.__MAESTRO__ = ')[1]!.split(';</script>')[0]!);
     expect(boot.snapshot.lines.length).toBeGreaterThan(5);
     expect(Object.keys(boot.details).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('embeds the board history safely and reconstructs readers in the standalone viewer', async () => {
+    const cwd = await tmp();
+    const payload = '</script><script>alert("peer")</script>';
+    const runner = new FakeRunner(async (req) => {
+      const tool = req.tools.find((t) => t.name === req.prompt)!;
+      await tool.run(req.prompt === 'board_post' ? { text: payload } : {}, req);
+      return { result: 'done' };
+    });
+    const handle = run({
+      cwd,
+      runner,
+      script: `export const meta={name:'viz-boards',description:'review'};
+      await agent('board_post',{board:'constructor',label:'author'});
+      await agent('board_read',{board:'other'});
+      return agent('board_read',{board:'constructor',label:'reader'});`,
+    });
+    await handle.promise;
+    const html = await exportVizHtml(handle.runDir, handle.runId);
+    expect(html).not.toContain(payload);
+    expect(html).toContain('id="board-tabs"');
+    expect(html).toContain(BOARD_JS);
+    const boot = JSON.parse(html.split('window.__MAESTRO__ = ')[1]!.split(';</script>')[0]!);
+    // Exercise the actual browser reducer, including any serialization by the build.
+    const record = vm.runInNewContext(`${BOARD_JS}\nrecordBoardEvent`, {
+      $: () => ({ addEventListener() {} }),
+    });
+    const boards = new Map();
+    for (const line of boot.snapshot.lines) record(boards, line, 1);
+    expect(boards.get('constructor')).toMatchObject({
+      members: [
+        { agentId: 0, label: 'author' },
+        { agentId: 2, label: 'reader', reads: 1 },
+      ],
+      posts: [{ id: 1, agentId: 0, text: payload, readBy: [2] }],
+    });
+    expect(boards.get('other').posts).toEqual([]);
   });
 
   it('the page script is valid JavaScript and the boot JSON round-trips', () => {

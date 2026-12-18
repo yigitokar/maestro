@@ -4,6 +4,7 @@ import { AgentControl } from './agent-control.js';
 import { type RecordedCall, writeCallOrder } from './call-order.js';
 import { EventLog } from './event-log.js';
 import { Occurrences } from './journal.js';
+import { MessageBoard } from './message-board.js';
 import {
   type AgentMessageReceipt,
   type LiveAgentStatus,
@@ -21,7 +22,11 @@ export class RunContext {
   readonly eventLog = new EventLog((message) => this.log(message));
   private readonly calls: RecordedCall[] = [];
   private readonly inflight = new Set<Promise<unknown>>();
-  private readonly agents = new Map<number, { control: AgentControl; skip: AbortController }>();
+  private readonly boards = new Map<string, MessageBoard>();
+  private readonly agents = new Map<
+    number,
+    { control: AgentControl; skip: AbortController; board?: ReturnType<MessageBoard['join']> }
+  >();
   private readonly controller = new AbortController();
   private stopped?: { error: MaestroError; agentError: string };
   private fatal?: Error;
@@ -74,17 +79,27 @@ export class RunContext {
     return promise;
   }
 
+  private joinBoard(name: string, call: RecordedCall, signal: AbortSignal) {
+    let board = this.boards.get(name);
+    if (!board) {
+      board = new MessageBoard((event) => this.emit({ ...event, runId: this.runId, board: name }));
+      this.boards.set(name, board);
+    }
+    return board.join(call.id, call.label, signal);
+  }
+
   register(call: RecordedCall, budget: AbortSignal) {
     const { id, label, phase, group } = call;
     const skip = new AbortController();
     const signal = AbortSignal.any([budget, this.controller.signal, skip.signal]);
     const control = new AgentControl(
-      { id, label, phase, group },
+      { id, label, phase, group, ...(call.board && { board: call.board }) },
       signal,
       (agent) => this.emit({ type: 'agent_status', runId: this.runId, agent }),
       (message) => this.emit({ type: 'agent_message', runId: this.runId, agentId: id, message }),
     );
-    this.agents.set(id, { control, skip });
+    const board = call.board === undefined ? undefined : this.joinBoard(call.board, call, signal);
+    this.agents.set(id, { control, skip, board });
     const abortText = (): string => {
       if (budget.aborted) return 'budget exceeded while running';
       if (skip.signal.aborted) return 'skipped by user';
@@ -92,11 +107,13 @@ export class RunContext {
       if (this.stopped) return this.stopped.agentError;
       return 'run finished';
     };
-    return { control, signal, abortText };
+    return { control, signal, abortText, board };
   }
 
   async unregister(id: number): Promise<void> {
-    await this.agents.get(id)?.control.finish();
+    const agent = this.agents.get(id);
+    agent?.board?.close();
+    await agent?.control.finish();
     this.agents.delete(id);
   }
 
@@ -159,6 +176,7 @@ export class RunContext {
   /** The first journal error takes precedence over a successful or swallowed script result. */
   settle(): Error | undefined {
     this.settled = true;
+    this.boards.clear();
     return this.fatal ?? this.stopped?.error;
   }
 }

@@ -41,6 +41,7 @@
     "dist",
     "bin",
     "examples/workflows/discuss.js",
+    "examples/workflows/shared-board.js",
     "skill",
     "README.md",
     "LICENSE"

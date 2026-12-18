@@ -347,6 +347,8 @@ export class OpenAIRunner implements AgentRunner {
         );
       }
       req.onProgress?.({ activity: 'model', summary: 'Waiting for model response', turns: st.turns });
+      const notice = req.boardNotices?.take();
+      if (notice) input.push({ role: 'user', content: notice });
       const res = await this.#create(req, {
         ...base,
         ...stage1Format,

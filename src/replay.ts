@@ -35,7 +35,7 @@ export interface ReplaySeed {
   target?: TimelineNode;
   /** Ordered `'ok'` journal rows copied into the forked run's journal. */
   seededRows: Entry[];
-  /** Number of source timeline nodes invalidated (target + downstream). */
+  /** Number of invalidated calls, including upstream board participants. */
   invalidatedCount: number;
 }
 
@@ -180,12 +180,18 @@ export async function prepareReplaySeed(
 
   const invalidatedKeys = new Set(timeline.slice(cutPos).map((n) => n.key));
   const seededRows: Entry[] = [];
+  let invalidatedCount = timeline.length - cutPos;
   const seen = new Set<string>();
   for (const node of timeline.slice(0, cutPos)) {
     if (invalidatedKeys.has(node.key) || seen.has(node.key)) continue;
     const okRow = latestOk.get(node.key);
     if (!okRow) continue;
     seen.add(node.key);
+    // A later agent may have influenced an earlier peer through the board.
+    if (okRow.board !== undefined) {
+      invalidatedCount++;
+      continue;
+    }
     seededRows.push(structuredClone(okRow));
   }
 
@@ -195,7 +201,7 @@ export async function prepareReplaySeed(
     ...(order ? { from: trimmedFrom, sourceAttemptId: order.attemptId } : {}),
     ...(target ? { target } : {}),
     seededRows,
-    invalidatedCount: Math.max(0, timeline.length - cutPos),
+    invalidatedCount,
   };
 }
 

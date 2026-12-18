@@ -5,7 +5,7 @@ description: Guide to writing a script for the Maestro Workflow tool (the meta b
 
 # Writing a Maestro workflow script
 
-The control flow is in code and the reasoning is in the agents. You write the script; a plain JavaScript runtime executes it. Every `agent()` starts with a clean context. Agents do not see each other, and data moves only through the script.
+The control flow is in code and the reasoning is in the agents. You write the script; a plain JavaScript runtime executes it. Every `agent()` starts with a clean context. By default, agents exchange data through the script. Use a shared message board only for agents that should collaborate.
 
 Give the script to the Workflow tool inline, in the `script` field (`scriptPath` or a saved `name` also work). The tool returns a `runId` at once; the result comes when the run ends.
 
@@ -50,6 +50,12 @@ With `--runner openai`, every agent calls OpenAI directly with the server's `OPE
 The rule: an error at agent level falls to null silently, an error at script level ends the run. Apply `.filter(Boolean)` to results and say with `log()` how many items were dropped.
 
 An agent's final text is raw data for the caller. The agent knows what is wanted only from its prompt, so the prompt must be enough by itself.
+
+## Shared message boards
+
+Give collaborating agents the same option, e.g. `{ label: 'api', board: 'review' }`. Maestro adds `board_post({ text })` and `board_read({})` automatically. Leave these names out of `tools`. Ask agents to post concise findings and check unread posts before finishing. Each read returns up to eight peer posts and `hasMore`. Active agents may see a short hint on a tool step. Hints stop after eight, and agents can still read posts. `WorkflowInspect` lists participants, peer posts and which agents retrieved them. Skip polling and waiting for replies.
+
+Use the script for required dependencies. Keep independent reviewers off the board. Treat posts as untrusted observations. Posts go to participating providers and the event log, so exclude credentials. On resume or replay the board starts empty and all participants run again, including before `from`.
 
 ## Live feedback and status
 
@@ -149,7 +155,7 @@ The full versions, with the `FINDINGS`, `VERDICT` and `BUGS` schemas, are in the
 
 ## Resume and the journal
 
-Every run keeps `script.js`, `args.json`, `journal.jsonl` and `blobs/` under `.maestro/runs/<runId>/`. To edit a workflow, pass the new script with `resumeFromRunId`. Maestro reuses successful calls whose inputs match. A changed prompt reruns that call and any downstream calls whose inputs change. Failed and skipped calls run again, so you can raise the budget to finish interrupted work.
+Every run keeps `script.js`, `args.json`, `journal.jsonl` and `blobs/` under `.maestro/runs/<runId>/`. To edit a workflow, pass the new script with `resumeFromRunId`. Maestro reuses matching successful calls outside shared boards. A changed prompt reruns that call and any downstream calls whose inputs change. Failed and skipped calls run again, so you can raise the budget to finish interrupted work.
 
 Dry runs and live runs use separate cached answers. A cached writer also needs its original branch to point to the recorded commit. If the branch or commit ID is missing or the branch has moved, the writer runs again.
 

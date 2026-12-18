@@ -368,6 +368,9 @@ export class CodexRunner implements AgentRunner {
       }
       const customTools = [...customByName.values()];
       const bridgeEnabled = this.opts.customToolsMcp !== false;
+      if (!bridgeEnabled && req.board !== undefined) {
+        throw new Error('Shared boards require the Codex custom tool bridge (customToolsMcp: true).');
+      }
       if (customTools.length > 0 && !bridgeEnabled) {
         req.log(
           `Codex cannot use custom tools (${customTools.map((t) => t.name).join(', ')}); it uses its own shell tools instead.`,

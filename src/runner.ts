@@ -230,7 +230,7 @@ export class AnthropicRunner implements AgentRunner {
             last = message;
             const tools = message.stop_reason === 'tool_use';
             ctx.record(textOf(message), message.usage, tools);
-            if (tools && (req.registerMessageHandler || ctx.mode === 'submit-tool')) {
+            if (tools && (req.registerMessageHandler || req.boardNotices || ctx.mode === 'submit-tool')) {
               // The SDK memoizes this result. If steering or submission stops iteration at this
               // yield, the SDK has not yet added either the reply or its tool results to params.
               const result = await runner.generateToolResponse();

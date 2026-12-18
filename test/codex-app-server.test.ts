@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CODEX_MINIMAL_CONFIG_ARGS, CodexRunner, type CodexRunnerOptions } from '../src/codex-runner.js';
+import { FakeRunner } from '../src/testing/fake-runner.js';
 import { DEFAULT_MODEL, type RunRequest, type ToolDef, type Usage } from '../src/types.js';
+import { run } from '../src/workflow.js';
 
 const bin = path.join(import.meta.dirname, 'fixtures', 'fake-codex-app-server.mjs');
 let cwd: string;
@@ -376,6 +378,65 @@ describe('Codex app-server live transport', () => {
     const r = request();
     r.req.onUsage = () => r.controller.abort();
     expect(await runner().run(r.req)).toMatchObject({ status: 'skipped', usage: { output_tokens: 10 } });
+  });
+
+  it('only steers an active tool step for a new board notice', async () => {
+    const take = vi.fn().mockReturnValueOnce(undefined).mockReturnValue('new findings');
+    scenario({
+      events: [
+        event('item/started', { item: { type: 'mcpToolCall', tool: 'board_read' } }),
+        event('item/started', { item: { type: 'commandExecution', command: 'ls' } }),
+        event('item/started', { item: { type: 'agentMessage', phase: 'final_answer' } }),
+      ],
+      holdUntilSteers: 1,
+      finishBeforeAck: true,
+    });
+    const { req } = request({ boardNotices: { pending: () => true, take } });
+    expect(await runner().run(req)).toMatchObject({ status: 'ok', result: 'done' });
+    expect(take).toHaveBeenCalledTimes(2);
+    expect(calls('turn/start')).toHaveLength(1);
+    expect(calls('turn/steer').map((r) => r.params.input[0].text)).toEqual(['new findings']);
+  });
+
+  it('passes board posts over MCP and only a fixed notice at turn start', async () => {
+    scenario({
+      mcpCalls: [
+        { name: 'board_read', arguments: {} },
+        { name: 'board_post', arguments: { text: 'checked' } },
+      ],
+    });
+    const codex = runner();
+    const peer = new FakeRunner(async (req) => {
+      if (req.prompt === 'publish') {
+        await req.tools.find((t) => t.name === 'board_post')!.run({ text: 'opaque-peer-payload' }, req);
+        return { result: 'sent' };
+      }
+      return { result: JSON.parse(await req.tools.find((t) => t.name === 'board_read')!.run({}, req)).posts };
+    });
+    const handle = run({
+      cwd,
+      runner: { run: (req) => (req.prompt === 'check' ? codex.run(req) : peer.run(req)) },
+      script: `export const meta = { name:'board', description:'test' };
+        await agent('publish', {board:'api'});
+        await agent('check', {board:'api'});
+        return agent('collect', {board:'api'});`,
+    });
+    expect(await handle.promise).toEqual([
+      { id: 1, agentId: 0, text: 'opaque-peer-payload' },
+      { id: 2, agentId: 1, text: 'checked' },
+    ]);
+    expect(calls('turn/steer')).toHaveLength(0);
+    const notice = calls('turn/start')[0].params.input[0].text;
+    expect(notice).toContain('New peer findings');
+    expect(notice).not.toContain('opaque-peer-payload');
+    const read = records().find((row) => row.type === 'mcp').result.content[0].text;
+    expect(JSON.parse(read).posts).toEqual([{ id: 1, agentId: 0, text: 'opaque-peer-payload' }]);
+  });
+
+  it('reports a disabled board bridge before starting Codex', async () => {
+    const { req } = request({ board: 'api' });
+    const result = await runner({ customToolsMcp: false }).run(req);
+    expect(result).toMatchObject({ status: 'null', error: expect.stringContaining('customToolsMcp') });
   });
 
   it('continues to serve custom tools through the file-queue MCP bridge', async () => {

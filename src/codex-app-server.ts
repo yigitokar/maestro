@@ -297,6 +297,34 @@ export function executeCodexAppServer(opts: Options): Promise<{
       } else if (method === 'item/started' || method === 'item/completed') {
         const item = object(params.item);
         if (item) itemEvent(item, method === 'item/completed');
+        // Only nudge an active tool step. Never steer a final answer, wait for an
+        // acknowledgement, or start a turn for a board notice.
+        if (
+          method === 'item/started' &&
+          turnId &&
+          !stopped &&
+          !sending &&
+          (!params.turnId || params.turnId === turnId) &&
+          (item?.type === 'commandExecution' ||
+            item?.type === 'fileChange' ||
+            (item?.type === 'mcpToolCall' && item.tool !== 'board_read'))
+        ) {
+          const hint = req.boardNotices?.take();
+          if (hint) {
+            void rpc(
+              'turn/steer',
+              {
+                threadId,
+                expectedTurnId: turnId,
+                input: [{ type: 'text', text: hint }],
+              },
+              undefined,
+              opts.steerTimeoutMs ?? 30_000,
+            ).catch(() => {
+              // Best effort. Posts are still available through board_read.
+            });
+          }
+        }
       } else if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
         const key = String(params.itemId);
         const text = ((textByItem.get(key) ?? '') + params.delta).slice(-2_000);
@@ -412,9 +440,10 @@ export function executeCodexAppServer(opts: Options): Promise<{
             void flushMessages().catch(fail);
           }),
       );
+      const hint = req.boardNotices?.take();
       const started = await rpc('turn/start', {
         threadId,
-        input: [{ type: 'text', text: opts.prompt }],
+        input: [{ type: 'text', text: hint ? `${opts.prompt}\n\n${hint}` : opts.prompt }],
         ...(req.effort ? { effort: req.effort === 'max' ? 'xhigh' : req.effort } : {}),
         ...(opts.schema ? { outputSchema: opts.schema } : {}),
       });
