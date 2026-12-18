@@ -90,7 +90,7 @@ const result = await handle.promise;                 // the script's return valu
 detach();
 ```
 
-`run()` returns `{ runId, runDir, promise, events, stop, skip, liveAgents, sendMessage }` at once. The `agent_start`, `agent_status`, `agent_message`, `agent_end`, `phase`, `log` and `budget_tick` events arrive through `events`. `liveAgents()` returns current activity and usage; `sendMessage(id, text)` queues a follow-up for an agent whose `canMessage` is true.
+`run()` returns `{ runId, runDir, promise, events, stop, skip, liveAgents, sendMessage }` at once. The `agent_start`, `agent_status`, `agent_message`, `board_join`, `board_post`, `board_read`, `board_notice`, `agent_end`, `phase`, `log` and `budget_tick` events arrive through `events`. `liveAgents()` returns current activity and usage; `sendMessage(id, text)` queues a follow-up for an agent whose `canMessage` is true.
 
 ## Running agents with Codex
 
@@ -215,9 +215,27 @@ This is the surface the script sees (spec "Seviye 1"). Beyond it there are only 
 | `budget` | `{ total, spent(), remaining() }` | Without a `total` it is null and `remaining()` is Infinity. |
 | `workflow(nameOrRef, args?)` | The return value of the child workflow | Nesting goes one level only; inside the child it throws. The same semaphore, counter and budget are shared. |
 
-`agent` opts: `label`, `phase`, `schema`, `model`, `effort` (`low` … `max`), `isolation: 'worktree'`, `tools`, `pdfs` (base64 PDF documents for Gemini nodes; see [Runners](docs/maestro/runners.md#pdf-documents)). The default tools are read-only: `read_file`, `grep`, `glob` and an allowlisted `bash` (ls, cat, git log/diff/status/show, rg, find). The path arguments of `bash` commands, like `read_file`, cannot leave the working directory. Commands run through `bash` and `shell` do not see the `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `AI_GATEWAY_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `OPENAI_API_KEY` variables. `write_file`, `edit_file`, `shell` and `git_commit` are given only with `isolation: 'worktree'`. A writer commits to the branch the runtime opened, `wf/<runId>/<label>`. In `AnthropicRunner`, a writer that finishes its work and forgets to call `git_commit` gets one reminder turn. At exit the branch, a clean status and at least one commit are verified from Git, and `branchName` is added to the result. Unknown keys in the `meta` block (for example the typo `maxAgent`) go to the log as a warning at the start of the run.
+`agent` opts: `label`, `phase`, [`board`](#shared-message-boards), `schema`, `model`, `effort` (`low` … `max`), `isolation: 'worktree'`, `tools`, `pdfs` (base64 PDF documents for Gemini nodes; see [Runners](docs/maestro/runners.md#pdf-documents)). The default tools are read-only: `read_file`, `grep`, `glob` and an allowlisted `bash` (ls, cat, git log/diff/status/show, rg, find). The path arguments of `bash` commands, like `read_file`, cannot leave the working directory. Commands run through `bash` and `shell` do not see the `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `AI_GATEWAY_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `OPENAI_API_KEY` variables. `write_file`, `edit_file`, `shell` and `git_commit` are given only with `isolation: 'worktree'`. A writer commits to the branch the runtime opened, `wf/<runId>/<label>`. In `AnthropicRunner`, a writer that finishes its work and forgets to call `git_commit` gets one reminder turn. At exit the branch, a clean status and at least one commit are verified from Git, and `branchName` is added to the result. Unknown keys in the `meta` block (for example the typo `maxAgent`) go to the log as a warning at the start of the run.
 
 `AnthropicRunner` supports three structured output modes for agents with a schema (`--structured-mode` / `structuredMode`): `two-stage` (the default, the two-stage parse of spec 3.2), `submit-tool` (adds the schema to the Stage 1 tool list as the strict `__maestro_submit_result` tool; this stops Stage 2 from breaking the prompt cache of the transcript) and `single-stage` (gives the `output_config.format` schema directly to the Stage 1 requests).
+
+### Shared message boards
+
+Give collaborating agents the same `board` name to let them exchange findings while they work. Leave it out for independent reviews.
+
+```js
+export const meta = { name: 'check-cli', description: 'Compare the CLI and docs' }
+return await parallel([
+  () => agent('Check replay flags in src/cli.ts. Post defaults for the docs reviewer.', { label: 'cli', board: 'review' }),
+  () => agent('Check the replay docs. Verify peer findings against the CLI.', { label: 'docs', board: 'review' }),
+])
+```
+
+Maestro adds `board_post({ text })` and `board_read({})` to these agents. Posts become readable immediately. An active agent can get a short hint on its next tool step. A peer post never restarts a finished agent. Use the workflow script for inputs an agent must receive. Each resume or replay starts with empty boards and reruns participating agents. Posts are recorded in `events.jsonl`. Keep secrets off the board.
+
+Open `maestro viz <runId>` and click a dot on the timeline to see the post and which agents read it. `maestro inspect` and `WorkflowInspect` also include the relevant board history. A read means the tool returned the post to an agent.
+
+See [how delivery works](docs/maestro/agents-and-tools.md#shared-message-boards) and the [example workflow](examples/workflows/shared-board.js).
 
 ### Custom tools
 
@@ -345,7 +363,7 @@ The terminal progress tree displays live activity and tokens. `maestro show <run
 
 The directory `.maestro/runs/<runId>/` holds `script.js`, `args.json`, `run.json`, `calls.json`, `journal.jsonl`, `outcome.json` and `blobs/`. The journal keeps one line per executed `agent()` call (`key = sha256(prompt + "\n" + canonicalJSON(opts \ {label, phase})) + ":" + n`). The run's default model and runner are recorded in `run.json` and excluded from the key. If you change them on resume, Maestro logs a warning.
 
-Resume and replay reuse successful calls only within the same mode (dry or live). For a writer, Maestro also checks that the branch still points to the recorded commit. A missing branch, changed tip or missing commit ID makes the writer run again. Failed (`null`) and `skipped` calls also run again. This lets you raise the budget and resume a run that ran out of tokens.
+Resume and replay reuse successful calls only within the same mode (dry or live). A board participant's key also includes the attempt ID, so it always runs again. For a writer, Maestro also checks that the branch still points to the recorded commit. A missing branch, changed tip or missing commit ID makes the writer run again. Failed (`null`) and `skipped` calls also run again. This lets you raise the budget and resume a run that ran out of tokens.
 
 Results larger than 64 KB are written to the file `blobs/<key>.json` (on Windows `-` replaces `:` in the file name; reading accepts both namings). `outcome.json` keeps the final result or the error when the run ends. Every live line also carries a `trace`: the agent's tool calls and the first 2,000 characters of its final text. `maestro show <runId>` lists the agents and the run's `outcome` summary, and `maestro show <runId> <label>` prints the trace of one agent in readable form.
 
@@ -458,6 +476,7 @@ The tests use Vitest and do not touch the network. The Anthropic runner tests ru
 
 The items that did not pass from the spec into the code one to one, and the reasons, are below. The choices that the spec leaves open and that do not count as deviations are in [docs/decisions.md](docs/decisions.md) (written in Turkish).
 
+- **Opt-in message boards (ADR-3).** Agents remain independent by default. A workflow can explicitly connect collaborators through a named board. Live peer messages depend on timing, so their recipients and senders rerun together on each attempt.
 - **JSON Schema helpers in place of `betaZodTool` and `zodOutputFormat` (3.2).** Scripts give the schema as JSON Schema, and the tools are defined with JSON Schema too. The runner gives the tools to `toolRunner` as `BetaRunnableTool` objects with `strict: true`. In the final stage it uses `betaJSONSchemaOutputFormat` and a local strict conversion. Converting JSON Schema to zod and back to JSON Schema would lose information. The SDK's own conversion drops the `properties` of `type: ['object','null']` nodes. The result is also validated against the script's original schema.
 - **`toolRunner` runs with `thread: false` (3.2).** The SDK (since 1.3.0) uses a server-side thread by default. The transcript is kept locally for the runner-level retry, the single `max_tokens` continuation and the parse "on the same transcript".
 - **In the strict tool schema `args` is a JSON string (scope addition, `src/tool.ts`).** Strict mode requires `additionalProperties: false` on every object and does not support an untyped schema. So it cannot be expressed as `args?: any`. The handler parses the string and also accepts a real value. All fields are in the `required` list and have the type `string | null`.

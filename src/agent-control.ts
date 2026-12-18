@@ -20,7 +20,7 @@ export class AgentControl {
   private trailing: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
-    identity: Pick<LiveAgentStatus, 'id' | 'label' | 'phase' | 'group'>,
+    identity: Pick<LiveAgentStatus, 'id' | 'label' | 'phase' | 'group' | 'board'>,
     private readonly signal: AbortSignal,
     private readonly changed: (agent: LiveAgentStatus) => void,
     private readonly messageChanged: (message: NonNullable<Entry['messages']>[number]) => void,

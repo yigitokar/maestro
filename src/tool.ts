@@ -20,9 +20,9 @@ Use it only when the user asked for multi-agent orchestration, or when the work 
 The script is plain JavaScript (no TypeScript) and must start with a pure-literal meta block (no variables, calls, spreads or template interpolation):
   export const meta = { name: 'review-changes', description: 'one line', phases: [{ title: 'Find' }, { title: 'Verify' }], maxAgents: 60 }
 The body may use top-level await and return; its return value is the run result. Globals: agent(prompt, opts) → value | null, parallel(thunks) (barrier; a thunk that fails at run time becomes null, a programming or configuration error rejects), pipeline(items, ...stages) (no barrier; the default for multi-stage work), phase(title), log(message), args, budget { total, spent(), remaining() }, workflow(nameOrRef, args) (one nesting level). Date.now(), Math.random() and argless new Date() throw: they would break resume. Pass timestamps via args.
-agent opts: label, phase, schema (JSON Schema with root type object; returns the validated object), model, effort ('low'|'medium'|'high'|'xhigh'|'max'), isolation: 'worktree', tools. Write tools (write_file, edit_file, shell, git_commit) require isolation: 'worktree'; a writer commits to the branch wf/<runId>/<label> that the runtime opens and gets branchName added to its result. tools may also name custom tools defined outside the script (.maestro/tools/*.js); when any exist, they are listed at the end of this description.
+agent opts: label, phase, schema (JSON Schema with root type object; returns the validated object), model, effort ('low'|'medium'|'high'|'xhigh'|'max'), isolation: 'worktree', tools, board. Give collaborators the same board name (e.g. board: 'review') for board_post and board_read. Leave it out for independent agents. Write tools (write_file, edit_file, shell, git_commit) require isolation: 'worktree'; a writer commits to the branch wf/<runId>/<label> that the runtime opens and gets branchName added to its result. tools may also name custom tools defined outside the script (.maestro/tools/*.js); when any exist, they are listed at the end of this description.
 
-Give the script inline in "script" (preferred), or "scriptPath", or a registered "name" (.maestro/workflows/<name>.js): exactly one. "args" is the JSON-encoded value the script sees as args. The call returns a runId at once; the result arrives later. To edit and re-run cheaply, pass the edited script with "resumeFromRunId": unchanged agent() calls return their journaled results.
+Give the script inline in "script" (preferred), or "scriptPath", or a registered "name" (.maestro/workflows/<name>.js): exactly one. "args" is the JSON-encoded value the script sees as args. The call returns a runId at once; the result arrives later. To edit and re-run cheaply, pass the edited script with "resumeFromRunId": eligible calls return their journaled results. Board participants always rerun with an empty board.
 
 A run works in the server's working directory unless "cwd" names another one (absolute, or relative to the server's): agents work there, writers branch from its git repository, and the run is journaled under <cwd>/.maestro. Point it at the repository the work is about, ideally a worktree of it rather than a checkout someone is using. Resume with the same cwd.`;
 
@@ -138,9 +138,7 @@ export function maestroToolDefinition(custom: CustomToolListing[] = [], loadErro
         scriptPath: nullableString('Path to a workflow script file, relative to the working directory.'),
         name: nullableString('Name of a registered workflow in .maestro/workflows/<name>.js.'),
         args: nullableString('JSON-encoded value passed verbatim to the script as args.'),
-        resumeFromRunId: nullableString(
-          'runId of an earlier run to resume; unchanged agent() calls are cached.',
-        ),
+        resumeFromRunId: nullableString('Resume an earlier run by ID. Board participants run again.'),
         cwd: nullableString(
           "Directory the run works in (absolute, or relative to the server's working directory); null for the server's own.",
         ),

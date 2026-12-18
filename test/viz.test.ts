@@ -3,11 +3,13 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli.js';
 import { EVENT_LOG_FILE, EVENT_LOG_PROMPT_CHARS, EventLog, type EventLogLine } from '../src/event-log.js';
 import { FakeRunner } from '../src/testing/fake-runner.js';
 import { exportVizHtml, readEventLines, readSnapshot, serveViz } from '../src/viz.js';
+import { BOARD_JS } from '../src/viz-board.js';
 import { scriptJson, vizPage } from '../src/viz-page.js';
 import { run } from '../src/workflow.js';
 
@@ -287,6 +289,120 @@ describe('export', () => {
     const boot = JSON.parse(html.split('window.__MAESTRO__ = ')[1]!.split(';</script>')[0]!);
     expect(boot.snapshot.lines.length).toBeGreaterThan(5);
     expect(Object.keys(boot.details).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('embeds the board history safely and reconstructs readers in the standalone viewer', async () => {
+    const cwd = await tmp();
+    const payload = '</script><script>alert("peer")</script>';
+    const runner = new FakeRunner(async (req) => {
+      const tool = req.tools.find((t) => t.name === req.prompt)!;
+      await tool.run(req.prompt === 'board_post' ? { text: payload } : {}, req);
+      return { result: 'done' };
+    });
+    const handle = run({
+      cwd,
+      runner,
+      script: `export const meta={name:'viz-boards',description:'review'};
+      await agent('board_post',{board:'constructor',label:'author'});
+      await agent('board_read',{board:'other'});
+      return agent('board_read',{board:'constructor',label:'reader'});`,
+    });
+    await handle.promise;
+    const html = await exportVizHtml(handle.runDir, handle.runId);
+    expect(html).not.toContain(payload);
+    expect(html).toContain('id="board-tabs"');
+    expect(html).toContain(BOARD_JS);
+    const boot = JSON.parse(html.split('window.__MAESTRO__ = ')[1]!.split(';</script>')[0]!);
+    // Exercise the actual browser reducer, including any serialization by the build.
+    const record = vm.runInNewContext(`${BOARD_JS}\nrecordBoardEvent`, {
+      $: () => ({ addEventListener() {} }),
+    });
+    const boards = new Map();
+    for (const line of boot.snapshot.lines) record(boards, line, 1);
+    expect(boards.get('constructor')).toMatchObject({
+      members: [
+        { agentId: 0, label: 'author' },
+        { agentId: 2, label: 'reader', reads: 1 },
+      ],
+      posts: [{ id: 1, agentId: 0, text: payload, readBy: [2] }],
+    });
+    expect(boards.get('other').posts).toEqual([]);
+    expect(boards.get('other').members[0]).not.toHaveProperty('label');
+    record(
+      boards,
+      { type: 'board_notice', board: 'other', agentId: 1, status: 'limit_reached', remaining: 0 },
+      1,
+    );
+    expect(boards.get('other').members[0]).toMatchObject({ notices: 1, noticeLimitReached: true });
+  });
+
+  // Run the viewer as shipped. The initial snapshot and the following poll deliberately
+  // split the last agent_end from run_end, including a board with no posts.
+  function liveBoard(initial: object[]) {
+    type Item = { className: string; textContent: string; title: string; children: Item[] };
+    const elements: Item[] = [];
+    function element() {
+      const node = {
+        style: {},
+        className: '',
+        textContent: '',
+        title: '',
+        clientWidth: 900,
+        children: [] as Item[],
+        addEventListener() {},
+        setAttribute() {},
+        removeAttribute() {},
+        append() {},
+        appendChild(child: Item) {
+          this.children.push(child);
+        },
+        replaceChildren() {
+          this.children = [];
+        },
+        contains() {
+          return false;
+        },
+      };
+      elements.push(node);
+      return node;
+    }
+    const nodes = new Map<string, ReturnType<typeof element>>();
+    const getElementById = (id: string) => {
+      if (!nodes.has(id)) nodes.set(id, element());
+      return nodes.get(id)!;
+    };
+    const snapshot = { lines: initial, offset: 100, entries: [], now: 500 };
+    const boot = { mode: 'live' as const, runId: 'board', snapshot };
+    const script = vizPage(boot).split('<script>')[2]!.split('</script>')[0]!;
+    vm.runInNewContext(script, {
+      window: { __MAESTRO__: boot, innerWidth: 900, addEventListener() {} },
+      document: { getElementById, createElement: element, addEventListener() {} },
+      fetch: async () => ({
+        ok: true,
+        json: () => ({ lines: [{ type: 'run_end', t: 501, ok: true }], entries: [], offset: 120 }),
+      }),
+      setTimeout() {},
+    });
+    return (name: string) => elements.findLast((e) => e.className === name);
+  }
+
+  it('replaces the live empty-board message when run_end arrives by itself', async () => {
+    const last = liveBoard([
+      { type: 'agent_start', id: 0, board: 'api', key: 'k', t: 10 },
+      { type: 'agent_end', id: 0, board: 'api', key: 'k', status: 'ok', t: 400 },
+    ]);
+    expect(last('board-feed')?.children[0]?.textContent).toBe('Waiting for the first post…');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(last('board-feed')?.children[0]?.textContent).toBe('No posts.');
+  });
+
+  it('recovers board membership and post markers from agent_end without a start event', () => {
+    const last = liveBoard([
+      { type: 'board_post', board: 'api', post: { id: 1, agentId: 0, text: 'hello' }, t: 50 },
+      { type: 'agent_end', board: 'api', id: 0, label: 'client', key: 'k', status: 'ok', t: 400 },
+    ]);
+    expect(last('board-marker')?.title).toBe('api · client · Post #1');
+    expect(last('board-member')).toBeDefined();
   });
 
   it('the page script is valid JavaScript and the boot JSON round-trips', () => {

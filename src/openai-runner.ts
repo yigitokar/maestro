@@ -325,7 +325,8 @@ export class OpenAIRunner implements AgentRunner {
 
     // ---- Stage 1: tool loop -------------------------------------------------------------
     const input: Item[] = [{ role: 'user', content: req.prompt }];
-    let carry = ''; // text of a reply cut by the output limit, prefixed to its continuation
+    // Even an empty prefix requires an uninterrupted continuation after the output limit.
+    let carry: string | undefined;
     let lastText = '';
     let continued = false;
     let submitReminded = false;
@@ -334,7 +335,7 @@ export class OpenAIRunner implements AgentRunner {
 
     for (;;) {
       if (inbox.appendTo(input)) {
-        carry = '';
+        carry = undefined;
         submitted = undefined;
         submitReminded = false;
       }
@@ -347,6 +348,8 @@ export class OpenAIRunner implements AgentRunner {
         );
       }
       req.onProgress?.({ activity: 'model', summary: 'Waiting for model response', turns: st.turns });
+      const notice = carry === undefined && !submitReminded ? req.boardNotices?.take() : undefined;
+      if (notice) input.push({ role: 'user', content: notice });
       const res = await this.#create(req, {
         ...base,
         ...stage1Format,
@@ -361,7 +364,7 @@ export class OpenAIRunner implements AgentRunner {
         return st.fail('refusal (category: content_filter)');
       }
       const said = textOf(output);
-      lastText = carry + said;
+      lastText = (carry ?? '') + said;
       if (said !== '') st.finalText = lastText;
 
       if (res.status === 'incomplete' && res.incomplete_details?.reason === 'max_output_tokens') {
@@ -381,7 +384,7 @@ export class OpenAIRunner implements AgentRunner {
       const calls = functionCalls(output);
       stillCalling = calls.length > 0;
       if (calls.length > 0) {
-        carry = '';
+        carry = undefined;
         for (const call of calls) {
           const done = await runCall(call);
           input.push({ type: 'function_call_output', call_id: call.call_id, output: done.output });

@@ -4,6 +4,7 @@
 // The page script below is plain ES5-style JavaScript inside a TS template literal: it must not use
 // backticks or the dollar-brace sequence.
 
+import { BOARD_CSS, BOARD_JS } from './viz-board.js';
 import { DISCUSSION_CSS, DISCUSSION_JS } from './viz-discussion.js';
 import { escapeHtml, FORMAT_JS } from './viz-format.js';
 
@@ -24,7 +25,7 @@ export function vizPage(boot: { mode: 'live' | 'static'; runId: string; [k: stri
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(boot.runId)} · maestro viz</title>
-<style>${CSS}${DISCUSSION_CSS}</style>
+<style>${CSS}${DISCUSSION_CSS}${BOARD_CSS}</style>
 </head>
 <body>
 <header class="top">
@@ -50,6 +51,7 @@ export function vizPage(boot: { mode: 'live' | 'static'; runId: string; [k: stri
         <span><i class="sw s-null"></i>null</span>
         <span><i class="sw s-skipped"></i>skipped</span>
         <span><i class="sw s-cached"></i>cached</span>
+        <span id="board-key" hidden><i></i>board post</span>
       </div>
       <div class="zoom" role="group" aria-label="Zoom">
         <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
@@ -59,6 +61,12 @@ export function vizPage(boot: { mode: 'live' | 'static'; runId: string; [k: stri
     <div id="timeline" class="timeline"></div>
   </section>
   <section class="panel" id="discussion" aria-labelledby="discussion-topic" hidden></section>
+  <div id="board-tabs" role="tablist" aria-label="Run activity" hidden>
+    <button id="board-tab" type="button" role="tab" aria-controls="board">Board <span id="board-count"></span></button>
+    <button id="data-tab" type="button" role="tab" aria-controls="data-panel">Output &amp; log</button>
+  </div>
+  <div id="board" role="tabpanel" aria-labelledby="board-tab" hidden></div>
+  <div id="data-panel">
   <details id="run-data" open>
     <summary id="run-data-label" hidden>Raw JSON and log</summary>
     <section class="panel" id="outcome-panel" hidden>
@@ -70,6 +78,7 @@ export function vizPage(boot: { mode: 'live' | 'static'; runId: string; [k: stri
       <ol id="logs" class="logs"></ol>
     </section>
   </details>
+  </div>
 </main>
 <aside id="detail" class="detail" hidden aria-labelledby="d-title">
   <div class="d-head">
@@ -220,7 +229,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 8px 24px 40px; display: grid;
 .logdot:hover, .logdot:focus-visible { background: var(--ink); outline: none; }
 .nowline { position: absolute; top: 22px; bottom: 0; width: 2px; margin-left: -1px; background: var(--running); opacity: 0.6; z-index: 1; }
 .empty { color: var(--muted); padding: 16px 6px; }
-#run-data { min-width: 0; }
+#data-panel { min-width: 0; }
 #outcome-panel { margin-bottom: 14px; }
 .logs { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .logs li { display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 5px 4px; border-radius: 6px; }
@@ -323,7 +332,7 @@ const SCRIPT = `
   function newAttempt(start, t) {
     return {
       start: start, t0: t, last: t, agents: {}, order: [], lanes: [], laneByKey: {},
-      logs: [], budget: null, end: null, slots: false
+      boards: new Map(), boardRevision: 0, logs: [], budget: null, end: null, slots: false
     };
   }
   function laneKey(group, phase) { return (group || '') + '\\u0000' + (phase || ''); }
@@ -364,9 +373,13 @@ const SCRIPT = `
       if (!cur) { cur = newAttempt(null, l.t); attempts.push(cur); }
       var a = cur;
       if (l.t > a.last) a.last = l.t;
+      if (l.board) {
+        recordBoardEvent(a.boards, l, attempts.length);
+        a.boardRevision++;
+      }
       if (l.type === 'agent_start') {
         var g = {
-          id: l.id, key: l.key, label: l.label, phase: l.phase, group: l.group,
+          id: l.id, key: l.key, label: l.label, phase: l.phase, group: l.group, board: l.board,
           start: l.t, running: null, end: null, status: null, cached: false, usage: null, prompt: null, attempt: a
         };
         a.agents[l.id] = g;
@@ -380,7 +393,7 @@ const SCRIPT = `
       } else if (l.type === 'agent_end') {
         var e = a.agents[l.id];
         if (!e) {
-          e = { id: l.id, key: l.key, label: l.label, phase: l.phase, group: l.group, start: l.t, running: null, prompt: null, attempt: a };
+          e = { id: l.id, key: l.key, label: l.label, phase: l.phase, group: l.group, board: l.board, start: l.t, running: null, prompt: null, attempt: a };
           a.agents[l.id] = e;
           a.order.push(l.id);
           noteLane(a, l.group, l.phase).agents.push(e);
@@ -467,6 +480,7 @@ const SCRIPT = `
   }
 
   ${DISCUSSION_JS}
+  ${BOARD_JS}
 
   function renderOutcome(attempts, a) {
     var panel = $('outcome-panel');
@@ -506,6 +520,7 @@ const SCRIPT = `
     host.scrollLeft = keep;
     renderOutcome(attempts, a);
     renderLogs(a);
+    renderBoard(a);
     if (state.selected !== null && a && a.t0 !== state.selectedT0) closeDetail();
     if (state.selected !== null && a && a.agents[state.selected]) renderDetail(a.agents[state.selected], a);
     else if (state.selectedRow) renderDetail(state.selectedRow, null);
@@ -724,6 +739,7 @@ const SCRIPT = `
         }
         b.addEventListener('click', function () { openDetail(g.id); });
         track.appendChild(b);
+        if (g.board) boardMarkers(track, a, p, scale, trackW);
       });
       row.appendChild(track);
       laneEl.appendChild(row);
@@ -800,6 +816,7 @@ const SCRIPT = `
   function flashLog(idx) {
     var li = $('log-' + idx);
     if (!li) return;
+    showBoard(false);
     $('run-data').open = true;
     li.scrollIntoView({ block: 'center', behavior: 'smooth' });
     li.classList.add('flash');
@@ -869,6 +886,7 @@ const SCRIPT = `
     function fact(k, v) { if (v === undefined || v === null || v === '') return; facts.appendChild(el('dt', null, k)); facts.appendChild(el('dd', null, v)); }
     fact('Phase', g.phase || 'no phase');
     fact('Group', g.group);
+    fact('Board', g.board);
     if (a && g.start !== null) {
       var live = s === 'running' || s === 'queued';
       var end = live ? now() : g.end;

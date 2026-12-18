@@ -53,6 +53,7 @@ export {
   toGeminiThinkingLevel,
 } from './gemini-runner.js';
 export type {
+  InspectedBoard,
   InspectedNode,
   InspectedNodeInput,
   InspectOptions,

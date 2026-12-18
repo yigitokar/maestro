@@ -102,6 +102,7 @@ async function receive(request) {
       finish();
       return;
     }
+    if (scenario.ignoreFirstSteer && steers === 1) return;
     if (scenario.ignoreSteer) {
       if (scenario.finishAfterIgnoredSteerMs) setTimeout(finish, scenario.finishAfterIgnoredSteerMs);
       return;

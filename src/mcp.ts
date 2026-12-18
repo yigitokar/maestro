@@ -275,7 +275,7 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
         {
           name: WORKFLOW_INSPECT_TOOL_NAME,
           description:
-            'Compact, agent-friendly diagnostic summary of a Workflow run on disk. Returns only failed nodes (with prompt and schema previews, error, failed tool calls, raw/final text) plus relevant upstream state by default (`compact: true`), with long fields bounded. Pass `full: true` for complete recorded fields. Pass `label` (or `#index` / key prefix) to inspect a specific agent, or `format: "json"` for structured JSON.',
+            'Compact, agent-friendly diagnostic summary of a Workflow run on disk. Returns only failed nodes (with prompt and schema previews, error, failed tool calls, raw/final text) plus relevant upstream state by default (`compact: true`), with long fields bounded. For shared boards, includes members and recent untrusted posts with readers. Pass `full: true` for complete recorded fields. Pass `label` (or `#index` / key prefix) to inspect a specific agent, or `format: "json"` for structured JSON.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -307,7 +307,7 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
         {
           name: WORKFLOW_REPLAY_TOOL_NAME,
           description:
-            'Time-travel replay: fork an earlier Workflow run into a new runId starting live execution from a specific node (`from`: unique label, #index, unique key prefix, or `phase:<title>`). All upstream `ok` nodes before `from` are served directly from cache (zero tokens) while the original run stays untouched for diffing. Pass an edited `script` or `scriptPath` to iterate on prompts/graph without re-running upstream LLM calls.',
+            'Time-travel replay: fork an earlier Workflow run into a new runId starting live execution from a specific node (`from`: unique label, #index, unique key prefix, or `phase:<title>`). Eligible upstream `ok` calls reuse the cache. Board participants run again even before `from`. The original run stays untouched. Pass an edited `script` or `scriptPath` to change the graph or prompts.',
           inputSchema: {
             type: 'object',
             properties: {

@@ -17,6 +17,7 @@ icon: "wrench"
 | `pdfs` | Base64-encoded PDF documents for a Gemini node, in order. See [PDF documents](/maestro/runners#pdf-documents). |
 | `effort` | `'low'`, `'medium'`, `'high'`, `'xhigh'` or `'max'`. |
 | `tools` | The names of the tools this agent may use. Default: the four read-only tools. |
+| `board` | A [shared message board](#shared-message-boards) name. Only agents that opt in receive the board tools. |
 | `isolation` | `'worktree'` gives the agent its own git worktree and branch, and allows write tools. |
 
 `label` and `phase` are for display only. They are not part of the cache key, so renaming an agent does not make it run again on resume.
@@ -26,6 +27,35 @@ icon: "wrench"
 A schema's root must be an object, and every name in `required` must be in `properties`. An invalid schema makes `agent()` throw.
 
 The answer is checked against the schema you wrote. If the model's answer does not fit after a second attempt, the agent returns `null`.
+
+## Shared message boards
+
+Give agents the same `board` name to share findings before `parallel()` returns. Each agent joins at most one board. Names are case-sensitive and match `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`. A child workflow can use the same name to join a parent's board. Other runs have separate boards, even if the names match.
+
+```js
+export const meta = { name: 'review', description: 'Compare API and client behavior' }
+return await parallel([
+  () => agent('Check the API. Post response field names and types.', { label: 'api', board: 'contract' }),
+  () => agent('Check the client. Read the board and verify how it uses each field.', { label: 'client', board: 'contract' }),
+])
+```
+
+Maestro adds two tools to each participant, even with `tools: []`. Omit their names from `tools`. They work in separate worktrees and with read-only agents.
+
+| Agent tool | Behavior |
+|---|---|
+| `board_post({ text })` | Appends a finding visible to all participants and returns its board-local `id`. The host assigns the sender. Each agent can post 16 times, each post can have 1,000 characters and each board holds 256 posts. |
+| `board_read({})` | Returns `{ posts, hasMore }` with up to eight unread posts from other agents in posting order. Each post has `id`, `agentId`, optional `label` and `text`. Read again if `hasMore` is true. Each reader has its own position. |
+
+Posts are immediately available, including to agents that start later. Maestro can issue one short hint per unread batch, up to eight per agent. Reading the batch first clears the pending hint. The eighth hint announces the limit. Subsequent reads still work and include `noticeLimitReached: true`.
+
+SDK runners add hints only to scheduled tool steps. They leave hints pending while continuing a response cut short by the token limit, reminding the agent to submit a result or formatting JSON. A hint cannot reopen a completed answer or invalidate a submission. Human messages keep their usual steering behavior and separate quota.
+
+Codex app-server can include a hint at turn start or use `turn/steer` during an active tool step. It sends one steering request at a time and prioritizes queued human messages. Direct callers can supply `boardNotices` without a human message handler. Legacy Codex exec can use the tools without notifications. Disabling the default Codex MCP bridge with `customToolsMcp: false` raises `tool_invalid` for board participants, including inside `parallel()`.
+
+Use the board for asynchronous findings. A CLI reviewer can share a flag default while a documentation reviewer checks the same option. Either reviewer might finish before the other posts. Pass required inputs through the workflow script and leave independent judges off the board. Avoid polling or waiting for replies, especially when agents share a limited number of slots.
+
+Peer text arrives as tool output. Verify it before acting. All members can see posts, including across model providers, and Maestro records the text in `events.jsonl`. Keep credentials out. The [Board tab](/maestro/runs#the-timeline) shows the sender and which agents retrieved each post. Each [resume or replay](/maestro/runs#resume) starts fresh and reruns board participants.
 
 ## The built-in tools
 

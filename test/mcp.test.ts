@@ -661,6 +661,35 @@ return { ctx, res };`;
     expect(missing.isError).toBe(true);
   });
 
+  it('WorkflowInspect exposes board context for a reader through Markdown and JSON', async () => {
+    const { client } = await connect({
+      handler: async (req) => {
+        const write = req.prompt === 'publish';
+        const tool = req.tools.find((t) => t.name === (write ? 'board_post' : 'board_read'))!;
+        await tool.run(write ? { text: 'observed a mismatch' } : {}, req);
+        return { result: 'done' };
+      },
+    });
+    const runId = await startWorkflow(
+      client,
+      `export const meta={name:'board',description:'check'};
+      await agent('publish',{board:'api'});
+      return agent('read',{board:'api',label:'reader'});`,
+    );
+    await poll(client, runId);
+    const get = async (format: string) =>
+      textOf(
+        await client.callTool({
+          name: WORKFLOW_INSPECT_TOOL_NAME,
+          arguments: { runId, format, label: 'reader' },
+        }),
+      );
+    expect(await get('markdown')).toContain('observed a mismatch');
+    expect(JSON.parse(await get('json')).boards).toMatchObject([
+      { name: 'api', posts: [{ agentId: 0, readBy: [1], text: 'observed a mismatch' }] },
+    ]);
+  });
+
   it('WorkflowReplay forks a new runId from a target node and serves upstream nodes from cache', async () => {
     let calls = 0;
     const { client } = await connect({

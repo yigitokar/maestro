@@ -24,6 +24,21 @@ export interface AgentProgress {
   turns?: number;
 }
 
+/** One immutable, host-attributed post. IDs start at one within each board. */
+export interface BoardPost {
+  id: number;
+  agentId: number;
+  label?: string;
+  text: string;
+}
+
+/** Recorded activity. A read means the tool returned those IDs, not that a model acted on them. */
+export type BoardActivity =
+  | { type: 'board_join'; agentId: number; label?: string }
+  | { type: 'board_post'; post: BoardPost }
+  | { type: 'board_read'; agentId: number; postIds: number[]; hasMore: boolean }
+  | { type: 'board_notice'; agentId: number; status: 'issued' | 'limit_reached'; remaining: number };
+
 export interface AgentMessageReceipt {
   id: number;
   status: 'queued' | 'delivered' | 'failed';
@@ -38,6 +53,7 @@ export interface LiveAgentStatus {
   label?: string;
   phase?: string;
   group?: string;
+  board?: string;
   state: 'queued' | 'running';
   startedAt: number;
   runningAt?: number;
@@ -77,6 +93,8 @@ export interface Entry {
   key: string;
   /** For a seeded row, the run that incurred its token usage. */
   cachedFrom?: string;
+  /** Board participants always execute live, even upstream of a replay cut. */
+  board?: string;
   /** Successful worktree handoff verified by the host. Older rows lack the commit and must rerun. */
   writer?: { branchName: string; commitSha: string };
   label?: string;
@@ -126,6 +144,8 @@ export interface AgentOpts {
   effort?: Effort;
   isolation?: 'worktree';
   tools?: string[];
+  /** Opt into board_post and board_read with peers using the same name in this run attempt. */
+  board?: string;
 }
 
 /** Context handed to a tool implementation. */
@@ -158,6 +178,10 @@ export interface RunRequest {
   /** Return contract + project CLAUDE.md (+ commit instruction for writers). */
   system: string;
   tools: ToolDef[];
+  /** Set when the host supplies the two shared board tools. */
+  board?: string;
+  /** Pull an advisory hint only when already starting a tool-capable turn. Never wakes the model. */
+  boardNotices?: { pending(): boolean; take(): string | undefined };
   schema?: JSONSchema;
   model: string;
   effort?: Effort;
@@ -228,6 +252,7 @@ export interface WorkflowMeta {
 
 /** Observability events (spec 3.7). */
 export type WorkflowEvent =
+  | (BoardActivity & { runId: string; board: string })
   | { type: 'agent_status'; runId: string; agent: LiveAgentStatus }
   | { type: 'agent_message'; runId: string; agentId: number; message: AgentMessageReceipt & { text: string } }
   | {
@@ -237,6 +262,7 @@ export type WorkflowEvent =
       key: string;
       label?: string;
       phase?: string;
+      board?: string;
       /** Name of the nested workflow this agent belongs to ("▸ name" group). */
       group?: string;
     }
@@ -248,6 +274,7 @@ export type WorkflowEvent =
       label?: string;
       phase?: string;
       group?: string;
+      board?: string;
       status: EntryStatus;
       cached: boolean;
       usage: Usage;

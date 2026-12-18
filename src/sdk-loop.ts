@@ -351,7 +351,8 @@ async function runLoop(
   const { maxTurns, retryDelayMs } = limits;
   const { schema, signal, cwd } = req;
   const mode = schema ? limits.structuredMode : 'two-stage';
-  let carry = '';
+  // An empty prefix still means we owe the model a continuation, even before the first token.
+  let carry: string | undefined;
   let continued = false;
   let commitReminded = false;
   let submitReminded = false;
@@ -390,12 +391,13 @@ async function runLoop(
     tools,
     system: mode === 'submit-tool' ? `${req.system}\n\n${SUBMIT_SYSTEM_INSTRUCTION}` : req.system,
     record(text, usage, hasTools) {
-      if (text !== '') st.finalText = carry + text;
+      if (text !== '') st.finalText = (carry ?? '') + text;
       st.turn(usage);
-      if (hasTools) carry = '';
+      if (hasTools) carry = undefined;
     },
     pauseAfterTools() {
-      if (submitted !== undefined || inbox.hasPending) return true;
+      if (submitted !== undefined || inbox.hasPending || (!submitReminded && req.boardNotices?.pending()))
+        return true;
       if (inbox.enabled && st.turns < maxTurns) waiting();
       return false;
     },
@@ -432,10 +434,13 @@ async function runLoop(
     waiting();
     const reply = await request('tools', () => {
       if (inbox.deliver(session.append)) {
-        carry = '';
+        carry = undefined;
         submitReminded = false;
         submitted = undefined;
       }
+      // Leave the hint unread while the model owes a continuation or a structured submission.
+      const notice = carry === undefined && !submitReminded ? req.boardNotices?.take() : undefined;
+      if (notice) session.append(notice);
       return session.respond(maxTurns - st.turns);
     });
     if (signal.aborted) throw new Aborted();
@@ -460,7 +465,7 @@ async function runLoop(
       session.append(COMMIT_REMINDER_MESSAGE);
       continue;
     }
-    const text = carry + reply.text;
+    const text = (carry ?? '') + reply.text;
     if (text !== '') st.finalText = text;
     if (!schema) return st.done(text, 'ok');
 

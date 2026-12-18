@@ -106,6 +106,21 @@ describe('cached writer hand-offs', () => {
     expect(runner.calls.map((req) => req.prompt)).toEqual(['A', 'B', 'A']);
   });
 
+  it('keeps the old tip reachable when board participation forces the same writer to run again', async () => {
+    const repo = await makeRepo();
+    const runner = new FakeRunner((_req, i) => writes(`attempt-${i}.txt`));
+    const script = `${META}return agent('fix', { label:'api', board:'team', isolation:'worktree', tools:${WRITE_TOOLS} });`;
+    const first = start(repo, { runner, script, runId: 'board' });
+    const branch = 'wf/board/api';
+    expect(await first.promise).toMatchObject({ branchName: branch });
+    const tip = git(repo, 'rev-parse', branch);
+    expect(await start(repo, { runner, resumeFromRunId: 'board' }).promise).toMatchObject({
+      branchName: branch,
+    });
+    expect(git(repo, 'show', `${branch}:attempt-1.txt`)).toBe('attempt-1.txt');
+    expect(git(repo, 'rev-parse', `refs/maestro/saved/${branch}/${tip}`)).toBe(tip);
+  });
+
   it('preserves manual commits before resetting a stale hand-off', async () => {
     const repo = await makeRepo();
     const runner = new FakeRunner(() => writes('A.txt'));

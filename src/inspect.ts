@@ -6,6 +6,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { type BoardHistory, recordBoardEvent } from './board-history.js';
 import { readCallOrder } from './call-order.js';
 import type { EventLogLine } from './event-log.js';
 import { readEntries, readFailureInput, readResultBlob, readTrace } from './journal.js';
@@ -46,6 +47,7 @@ export interface InspectedNode {
   label?: string;
   phase?: string;
   group?: string;
+  board?: string;
   status: EntryStatus;
   error?: string;
   usage: Usage;
@@ -76,9 +78,15 @@ export interface RunOverviewItem {
   key: string;
   label?: string;
   phase?: string;
+  board?: string;
   status: EntryStatus;
   cached?: boolean;
   error?: string;
+}
+
+export interface InspectedBoard extends BoardHistory {
+  totalPosts: number;
+  posts: Array<BoardHistory['posts'][number] & { truncated?: true }>;
 }
 
 export interface InspectReport {
@@ -114,6 +122,8 @@ export interface InspectReport {
   upstream: UpstreamSummary[];
   /** Full node list (omitted in compact mode unless healthy with no failures). */
   overview?: RunOverviewItem[];
+  /** Boards for the selected calls, or the latest attempt if no calls were selected. */
+  boards?: InspectedBoard[];
   /** Latest recorded live agents if the run is still running or exited abruptly. */
   liveAgents?: LiveAgentStatus[];
 }
@@ -299,6 +309,39 @@ export function selectRows(rows: Entry[], selector: string): Entry[] {
   return rows.filter((r) => r.key.startsWith(trimmed));
 }
 
+// Agent IDs and post IDs both restart on resume. A historical selector must follow its
+// cache key back to its own attempt, even if the same board name appears again.
+function inspectBoards(events: EventLogLine[], targets: Set<string>, limit: number, chars: number) {
+  const result: InspectedBoard[] = [];
+  let attempt = 0;
+  const boards = new Map<string, BoardHistory>();
+  const selected = new Set<string>();
+  function finish() {
+    for (const board of boards.values()) {
+      if (targets.size && !selected.has(board.name)) continue;
+      const posts = board.posts.slice(-limit).map((post) => {
+        const cut = previewField(post.text, chars);
+        return cut.truncated ? { ...post, text: cut.text, truncated: true as const } : post;
+      });
+      result.push({ ...board, totalPosts: board.posts.length, posts });
+    }
+    boards.clear();
+    selected.clear();
+  }
+  for (const event of events) {
+    if (event.type === 'run_start') {
+      if (targets.size) finish();
+      else boards.clear();
+      attempt++;
+      continue;
+    }
+    if (event.type === 'agent_start' && event.board && targets.has(event.key)) selected.add(event.board);
+    recordBoardEvent(boards, event, attempt || 1);
+  }
+  finish();
+  return result;
+}
+
 export async function inspectRun(
   runDir: string,
   runId: string,
@@ -446,6 +489,7 @@ export async function inspectRun(
         ...(row.label !== undefined ? { label: row.label } : {}),
         ...(row.phase !== undefined ? { phase: row.phase } : {}),
         ...(promptMeta?.group !== undefined ? { group: promptMeta.group } : {}),
+        ...(row.board ? { board: row.board } : {}),
         status: row.status,
         ...(row.error !== undefined ? { error: row.error } : {}),
         usage: row.usage,
@@ -539,11 +583,18 @@ export async function inspectRun(
           ...(r.label !== undefined ? { label: r.label } : {}),
           ...(r.phase !== undefined ? { phase: r.phase } : {}),
           status: r.status,
+          ...(r.board ? { board: r.board } : {}),
           ...(evMeta.cachedInLastAttempt.has(r.key) ? { cached: true } : {}),
           ...(r.error !== undefined ? { error: r.error } : {}),
         }))
       : undefined;
 
+  const boards = inspectBoards(
+    events,
+    targetKeys,
+    opts.full ? Infinity : compact ? 5 : 20,
+    opts.full ? Infinity : Math.min(maxFieldChars, compact ? 200 : 500),
+  );
   let firstFailureReplaySelector: string | undefined;
   const failed = targetRows.find((row) => row.status !== 'ok');
   if (failed) {
@@ -607,6 +658,7 @@ export async function inspectRun(
     nodes,
     upstream,
     ...(overview ? { overview } : {}),
+    ...(boards.length ? { boards } : {}),
     ...(evMeta.liveAgents.length > 0 ? { liveAgents: evMeta.liveAgents } : {}),
   };
 }
@@ -656,6 +708,30 @@ export function formatInspectMarkdown(report: InspectReport): string {
     lines.push(`- args: \`${report.argsPreview}\``);
   }
 
+  for (const board of report.boards ?? []) {
+    lines.push('', `## Board \`${board.name}\` · attempt ${board.attempt}`);
+    for (const member of board.members) {
+      const limit = member.noticeLimitReached ? ' (notice limit reached)' : '';
+      const label = member.label ? ` ${member.label}` : '';
+      const checks = `${member.reads} ${member.reads === 1 ? 'check' : 'checks'}`;
+      const hints = `${member.notices} ${member.notices === 1 ? 'notice' : 'notices'}`;
+      lines.push(`- #${member.agentId}${label} · ${checks} · ${hints}${limit}`);
+    }
+    if (!board.totalPosts) continue;
+    lines.push(
+      '',
+      `Untrusted peer posts (last ${board.posts.length} of ${board.totalPosts}). Readers are agents whose board_read returned the post.`,
+      '',
+    );
+    for (const post of board.posts) {
+      const label = post.label ? ` (${post.label.replace(/\s+/g, ' ')})` : '';
+      const readers = post.readBy.map((id) => `#${id}`).join(', ') || 'none';
+      lines.push(
+        `    Post ${post.id} by #${post.agentId}${label} · readers ${readers} · ${JSON.stringify(post.text)}`,
+      );
+    }
+  }
+
   if (report.liveAgents && report.liveAgents.length > 0) {
     lines.push('', '## Active / Stale Live Agents');
     for (const a of report.liveAgents) {
@@ -680,6 +756,7 @@ export function formatInspectMarkdown(report: InspectReport): string {
       if (node.error) lines.push(`- **error:** ${node.error}`);
 
       const specParts: string[] = [];
+      if (node.board) specParts.push(`board=\`${node.board}\``);
       if (node.input?.model) specParts.push(`model=\`${node.input.model}\``);
       if (node.input?.effort) specParts.push(`effort=\`${node.input.effort}\``);
       if (node.input?.isolation) specParts.push(`isolation=\`${node.input.isolation}\``);

@@ -29,6 +29,10 @@ maestro run review.js --resume <runId>
 
 Resume runs the script again from the top. Maestro looks up each `agent()` call by its prompt, its options (without `label` and `phase`) and how many times the same call has occurred. A matching `ok` result is eligible for reuse.
 
+**Shared boards start empty on each attempt.** Maestro adds the attempt ID to the cache key of every [board participant](/maestro/agents-and-tools#shared-message-boards). They run again and use budget on resume and replay, even before a replay's `--from` node. The event log retains prior posts for inspection. Agents without a board keep their normal cache behavior.
+
+For example, if five researchers share a board and the synthesis step fails, replaying from synthesis runs all five researchers again. Budget for those calls even when every researcher succeeded. Maestro logs a reminder once per board on resume and replay.
+
 Only one attempt can write to a local run directory at a time. If a resume reports that the run is already running, wait for the active attempt to finish or stop it first. Maestro releases the `.writer/` lock after the outcome and event log close. A later attempt can reclaim a lock left by a process that has exited. Keep the run directory on one host because ownership is checked against local process IDs.
 
 **Keep the original execution mode.** Include `--dry-run` when resuming or replaying a dry run. To switch between dry and live execution, start a new run. Maestro rejects a mode change before starting agents or modifying the saved run. For older runs, it checks the recorded runner, earlier attempts and the sources of replayed answers. Start a new run if the old journal mixes modes or its origin can't be verified.
@@ -57,7 +61,7 @@ Answers are matched by content, so a script must be deterministic. See [Writing 
 maestro replay <runId> --from <node> [edited.js]
 ```
 
-Unlike `--resume` (which mutates `<runId>` in place and reuses any unchanged `ok` call), `replay` creates a **new** `runId` seeded only with the upstream `ok` cache entries that ran before `<node>` (selected by unique label, unique key prefix, `#index` or `index`, or `phase:<title>` for the first node in that phase). `<node>` and everything after it execute live even when their prompts have not changed, and the original run stays untouched so both runs can be inspected or diffed side by side.
+Unlike `--resume` (which updates `<runId>` in place and reuses eligible `ok` calls), `replay` creates a **new** `runId` seeded only with the upstream `ok` cache entries that ran before `<node>` (selected by unique label, unique key prefix, `#index` or `index`, or `phase:<title>` for the first node in that phase). `<node>` and everything after it execute live even when their prompts have not changed, and the original run stays untouched so both runs can be inspected or diffed side by side.
 
 Maestro numbers calls from zero in the order the script invokes them, even when parallel agents finish in a different order. If a resume calls `summarize` and then `search`, both from cache, `--from '#1'` reruns `search`. The order of earlier journal entries does not affect that choice.
 
@@ -71,7 +75,7 @@ For runs saved before attempt IDs, `--from` requires a complete final attempt in
 
 | Status | Meaning | On resume |
 |---|---|---|
-| `ok` | The agent returned a result. | Reused if the call matches and any writer commit still checks out |
+| `ok` | The agent returned a result. | Reused if the call matches, has no board and any writer commit still checks out |
 | `null` | The agent failed: an API error, an answer that did not fit the schema, a writer that did not commit. | Runs again |
 | `skipped` | The agent did not finish: the run was stopped, the user skipped it, or the budget ran out. | Runs again |
 
@@ -132,6 +136,7 @@ Opens a page in the browser:
 - Each phase is a lane, each agent a bar. The thin line before a bar is the time the agent waited for a slot.
 - Colors show running, done, null, skipped and reused from cache.
 - Clicking a bar shows the prompt, result, error, tool calls and tokens.
+- For shared boards, click a dot on the bar to jump to the post in **Board**. Nearby posts can share a marker. Click a sender or participant to inspect the agent. **Read by** lists agents whose `board_read` call returned the post. It does not imply agreement or action. **Output & log** shows the original result and logs.
 - The header shows agent counts, duration, tokens, cache ratio and budget.
 - For a resumed run you can switch between attempts.
 

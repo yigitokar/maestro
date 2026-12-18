@@ -201,29 +201,40 @@ export function executeCodexAppServer(opts: Options): Promise<{
       }, opts.killGraceMs);
     }
 
-    async function flushMessages(): Promise<void> {
+    function steer(text: string, onResult?: (response: ObjectValue) => void) {
+      return rpc(
+        'turn/steer',
+        { threadId, expectedTurnId: turnId, input: [{ type: 'text', text }] },
+        onResult,
+        opts.steerTimeoutMs ?? 30_000,
+      );
+    }
+
+    async function flushMessages(atToolStart = false): Promise<void> {
       if (sending || !threadId || !turnId || stopped) return;
       sending = true;
       try {
+        // Only take a hint at the tool boundary itself. Human instructions take priority
+        // and may queue while the single in-flight steer is being acknowledged.
+        if (atToolStart && !messages.length) {
+          const hint = req.boardNotices?.take();
+          if (hint) {
+            try {
+              await steer(hint);
+            } catch {
+              // Best effort. Posts are still available through board_read.
+            }
+          }
+        }
         while (messages.length && !stopped) {
           const message = messages[0]!;
           try {
-            await rpc(
-              'turn/steer',
-              {
-                threadId,
-                expectedTurnId: turnId,
-                input: [{ type: 'text', text: message.text }],
-              },
-              (response) => {
-                if (stopped || response.turnId !== turnId)
-                  throw new Error('Codex turn ended before message delivery');
-                // Settle in the JSONL callback: completion may be the next line in the same chunk.
-                message.resolve();
-              },
-              // A lost acknowledgement fails this message only; the agent keeps working.
-              opts.steerTimeoutMs ?? 30_000,
-            );
+            await steer(message.text, (response) => {
+              if (stopped || response.turnId !== turnId)
+                throw new Error('Codex turn ended before message delivery');
+              // Settle in the JSONL callback: completion may be the next line in the same chunk.
+              message.resolve();
+            });
           } catch (error) {
             message.reject(error instanceof Error ? error : new Error(String(error)));
           }
@@ -297,6 +308,16 @@ export function executeCodexAppServer(opts: Options): Promise<{
       } else if (method === 'item/started' || method === 'item/completed') {
         const item = object(params.item);
         if (item) itemEvent(item, method === 'item/completed');
+        if (
+          req.boardNotices &&
+          method === 'item/started' &&
+          (!params.turnId || params.turnId === turnId) &&
+          (item?.type === 'commandExecution' ||
+            item?.type === 'fileChange' ||
+            (item?.type === 'mcpToolCall' && item.tool !== 'board_read'))
+        ) {
+          void flushMessages(true).catch(fail);
+        }
       } else if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
         const key = String(params.itemId);
         const text = ((textByItem.get(key) ?? '') + params.delta).slice(-2_000);
@@ -412,9 +433,10 @@ export function executeCodexAppServer(opts: Options): Promise<{
             void flushMessages().catch(fail);
           }),
       );
+      const hint = req.boardNotices?.take();
       const started = await rpc('turn/start', {
         threadId,
-        input: [{ type: 'text', text: opts.prompt }],
+        input: [{ type: 'text', text: hint ? `${opts.prompt}\n\n${hint}` : opts.prompt }],
         ...(req.effort ? { effort: req.effort === 'max' ? 'xhigh' : req.effort } : {}),
         ...(opts.schema ? { outputSchema: opts.schema } : {}),
       });

@@ -38,6 +38,7 @@ export type EventLogExtra =
       model?: string;
       effort?: string;
       isolation?: 'worktree';
+      board?: string;
       tools: string[];
       schema: boolean;
     }
