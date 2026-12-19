@@ -12,21 +12,16 @@ icon: "rocket"
 
 ## Install
 
-Build the CLI from the repository while the first npm release under the new name is pending.
+Try the CLI with `npx megaswarm --help` or install it globally.
 
 ```bash
-git clone https://github.com/yigitokar/maestro.git megaswarm
-cd megaswarm
-npm ci
-npm run build
-npm pack
-npm install -g ./megaswarm-1.7.0.tgz
+npm install -g megaswarm
 megaswarm --help
 ```
 
-To run directly from the checkout, use `node bin/megaswarm` after the build. You can skip the global installation.
+To work from [source](https://github.com/yigitokar/maestro), run `npm ci` and `npm run build` in the repository, then use `node bin/megaswarm`.
 
-If you used Maestro, switch your scripts and MCP configuration to the installed `megaswarm` command. For Node projects, follow the [library instructions](/megaswarm/library). See [existing project directories](/megaswarm/runs#existing-project-directories) for how to keep using saved runs.
+If you used Maestro, switch your scripts to `megaswarm`. In MCP configurations, replace `npx -y maestro-workflows` with `npx -y megaswarm` and keep the runner flags. For Node projects, follow the [library instructions](/megaswarm/library). See [existing project directories](/megaswarm/runs#existing-project-directories) for how to keep using saved runs.
 
 ## A first workflow
 
