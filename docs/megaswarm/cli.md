@@ -19,6 +19,8 @@ The script's return value goes to stdout as JSON. Progress goes to stderr. Ctrl-
 
 The terminal progress tree updates live agent activity and token usage when attached to a TTY.
 
+`run`, `run --resume`, `replay` and `discuss` open the [timeline](/megaswarm/runs#the-timeline) automatically. The live URL and saved report location go to stderr. When the run ends, the server stops and the tab keeps the final data. The report is saved in the run directory as `viz.html` or, for discussions, `discussion.html`. Dry runs and very short runs open the saved file directly. If the local port is unavailable, the command warns and still saves the report.
+
 | Flag | Meaning |
 |---|---|
 | `--args <json>` | The script's `args`, as JSON. |
@@ -26,6 +28,10 @@ The terminal progress tree updates live agent activity and token usage when atta
 | `--resume <runId>` | Resume a run. Without a script, the stored script and arguments are reused. |
 | `--budget <n>` | Output-token budget for the run: `20000`, `500k`, `1.5m`. |
 | `--dry-run` | Use offline schema stubs. Include this flag again to resume or replay a dry run. Start a new run to switch modes. |
+| `--viz` | Enable the live timeline and standalone report (default). |
+| `--no-viz` | Skip the viewer and HTML report. The journal and event log are still recorded. |
+| `--no-open` | Keep the viewer and report without launching a browser. |
+| `--port <n>` | Bind the viewer to this port on `127.0.0.1`. By default the OS selects a free port. |
 | `--cwd <dir>` | The directory agents work in. Default: the current directory. |
 | `--state-dir <dir>` | Where runs are stored. New projects use `<cwd>/.megaswarm`. See [existing project directories](/megaswarm/runs#existing-project-directories). |
 | `--tools-dir <dir>` | Where custom tools are loaded from. Default: `<state-dir>/tools`. |
@@ -38,7 +44,7 @@ The terminal progress tree updates live agent activity and token usage when atta
 
 ```bash
 megaswarm discuss "Should retries share the original token budget?" --dry-run
-megaswarm discuss "Should retries share the original token budget?" --budget 100k --viz
+megaswarm discuss "Should retries share the original token budget?" --budget 100k
 megaswarm discuss "Should retries share the original token budget?" --models claude,neon,astra --json
 ```
 
@@ -54,9 +60,9 @@ Use `--models` with exactly three comma-separated aliases or model IDs. The orde
 
 Progress previews go to stderr. The terminal report pairs each question with its answer. With `--json`, stdout contains `topic`, `panel`, `openings`, `challenges`, `replies` and `synthesis`. For example, `challenges.B.A` is B's question for A and `replies.A.answers.B` is A's response.
 
-The command accepts `--budget`, `--concurrency`, `--cwd`, `--state-dir`, `--structured-mode` and `--dry-run`. Use `--viz` to follow the discussion while it runs, optionally with `--port` and `--no-open`. A missing answer stops the workflow. Inspect the failed agent with `megaswarm inspect <runId> --compact` and resume with `megaswarm run --resume <runId> --runner auto`. Use the original runner and directory flags. Successful calls are reused and the resumed run prints JSON.
+The command accepts `--budget`, `--concurrency`, `--cwd`, `--state-dir`, `--structured-mode` and `--dry-run`. The same viewer flags as `run` apply. A missing answer stops the workflow. Inspect the failed agent with `megaswarm inspect <runId> --compact` and resume with `megaswarm run --resume <runId> --runner auto`. Use the original runner and directory flags. Successful calls are reused and the resumed run prints JSON.
 
-When the run finishes, the open `--viz` tab keeps the timeline and agent details. Below the timeline, **Overview** shows the recommendation, next step, common ground and remaining disagreements. Select a model to compare its initial and final positions and read each challenge alongside its reply. Expand **Raw JSON and log** for the technical record.
+When the run finishes, the open browser tab keeps the timeline and agent details. Below the timeline, **Overview** shows the recommendation, next step, common ground and remaining disagreements. Select a model to compare its initial and final positions and read each challenge alongside its reply. Expand **Raw JSON and log** for the technical record.
 
 Megaswarm also saves a standalone copy in `<state-dir>/runs/<runId>/discussion.html`. A dry run opens that file in the browser. To update a saved report without calling the models again, run `megaswarm viz <runId> --out discussion.html`. Keep the file private if the discussion involves private code.
 
@@ -84,7 +90,7 @@ Omit `codex` to use the executable on your shell path. The `desktop` setting use
 megaswarm replay <runId> [--from <node>] [script.js] [options]
 ```
 
-Time-travel replay: forks upstream `ok` cached agents from `<runId>` into a brand-new `runId` and re-executes live from `<node>` onward, leaving the original run directory untouched for comparison and audit. Select a node by unique label or unique key prefix, by index (`#index` or `index`), or by `phase:<title>` for the first node in that phase. Pass an edited `script.js` to reuse eligible upstream calls. [Board participants](/megaswarm/agents-and-tools#shared-message-boards) always run again, including before `--from`. Accepts the same runner, model, budget, args and directory flags as `megaswarm run`.
+Time-travel replay: forks upstream `ok` cached agents from `<runId>` into a brand-new `runId` and re-executes live from `<node>` onward, leaving the original run directory untouched for comparison and audit. Select a node by unique label or unique key prefix, by index (`#index` or `index`), or by `phase:<title>` for the first node in that phase. Pass an edited `script.js` to reuse eligible upstream calls. [Board participants](/megaswarm/agents-and-tools#shared-message-boards) always run again, including before `--from`. Accepts the same viewer, runner, model, budget, args and directory flags as `megaswarm run`.
 
 Call indexes start at zero. For example, `megaswarm replay <runId> --from '#1'` starts at the second call of the latest attempt, including calls served from cache. Quote the selector so the shell preserves the `#`. If Megaswarm cannot verify the [call order](/megaswarm/runs#time-travel-replay), wait for the run to finish or resume it first.
 
@@ -142,7 +148,7 @@ The diff lists cases with edited arguments or expectations under **Changed Cases
 megaswarm viz <runId> [--port <n>] [--no-open] [--out <file.html>] [--widget] [--cwd <dir>] [--state-dir <dir>]
 ```
 
-Opens a run's timeline in the browser and follows it while it runs. Shared boards add a **Board** tab. Select a dot on an agent bar to jump to a post. See [Runs, resume and budget](/megaswarm/runs).
+Reopens the timeline for a saved or active run. This standalone viewer follows the run until you press Ctrl-C. Shared boards add a **Board** tab. Select a dot on an agent bar to jump to a post. See [Runs, resume and budget](/megaswarm/runs).
 
 ## `megaswarm gc`
 
@@ -157,9 +163,10 @@ Lists the worktrees and `wf/*` branches that writing agents left behind. `--dele
 ```text
 megaswarm mcp [--cwd <dir>] [--state-dir <dir>] [--tools-dir <dir>] [--budget <n>] [--concurrency <n>]
             [--model <model>] [--runner <name>] [--structured-mode <mode>] [--dry-run]
+            [--no-viz] [--no-open] [--port <n>]
 ```
 
-Serves Megaswarm as an MCP server over stdio. See [Claude Code](/megaswarm/claude-code).
+Serves Megaswarm as an MCP server over stdio. Each `Workflow` and `WorkflowReplay` opens its own timeline by default. `WorkflowResult` includes `vizUrl` when the live viewer or saved report is available in this session. The viewer flags apply to all runs on the connection. See [Claude Code](/megaswarm/claude-code).
 
 Here `--budget` is one pool for the whole session: every run the server starts spends from it.
 

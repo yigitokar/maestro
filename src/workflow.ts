@@ -80,6 +80,8 @@ export interface RunOptions {
   /** Default: generated, filesystem/branch safe (e.g. 20261025-150301-a1b2c3). */
   runId?: string;
   isolation?: { symlinkNodeModules?: boolean; worktreeRoot?: string };
+  /** Attach a host observer only after setup succeeds. Its cleanup sees the final files under the writer lock. */
+  onRunStart?(run: Pick<RunHandle, 'runId' | 'runDir'>): () => Promise<void>;
 }
 
 export interface RunHandle {
@@ -227,6 +229,7 @@ export function run(opts: RunOptions): RunHandle {
 
   let journal: Journal | undefined;
   let runOpened = false;
+  let closeObserver: (() => Promise<void>) | undefined;
   let releaseWriter: (() => Promise<void>) | undefined;
   let budget: Budget | undefined;
   let scheduler: Scheduler | undefined;
@@ -768,6 +771,11 @@ export function run(opts: RunOptions): RunHandle {
           emitLog(`budget: total ${budget.total}, overrun ceiling ${budget.overrunCeiling()}`);
         }
         ctx.assertRunning();
+        try {
+          closeObserver = opts.onRunStart?.({ runId, runDir });
+        } catch (error) {
+          emitLog(`Could not attach run observer: ${errorText(error)}`);
+        }
         const top: Frame = { depth: 0 };
         try {
           // A script can be awaiting a promise unrelated to an agent. Let stop() release that
@@ -809,6 +817,11 @@ export function run(opts: RunOptions): RunHandle {
     eventLog.record(withDefined({ type: 'run_end' as const, ok, error: ok ? undefined : errorText(v) }));
     // Settle once outcome.json and events.jsonl are on disk: a resume or reader right after sees both.
     await Promise.all([writeOutcome(ok, v), eventLog.close()]);
+    try {
+      await closeObserver?.();
+    } catch {
+      // Host observers cannot change the outcome of a run.
+    }
     if (!ok) throw v;
     return v;
   };

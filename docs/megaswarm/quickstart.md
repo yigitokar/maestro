@@ -58,13 +58,11 @@ That is all. Claude writes the script, starts it, and tells you the result when 
 2. Agents work in the background. A small run takes a minute or two; a big one takes longer.
 3. Claude reports what the agents found.
 
-To watch the agents work, run this in your project's folder, with the run id Claude gave you:
+Megaswarm automatically opens a browser timeline with one bar per agent. To reopen it later, use the run ID in your project's folder.
 
 ```bash
 megaswarm viz <runId>
 ```
-
-A page opens in your browser with one bar per agent.
 
 ## Good to know
 

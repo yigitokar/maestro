@@ -29,13 +29,15 @@ afterEach(async () => {
 async function cli(argv: string[], env: Record<string, string> = {}) {
   let stdout = '';
   let stderr = '';
+  const opened: string[] = [];
   const code = await main(argv, {
     cwd,
     env,
+    openBrowser: (url) => opened.push(url),
     stdout: { write: (s) => (stdout += s) },
     stderr: { write: (s) => (stderr += s), isTTY: false },
   });
-  return { code, stdout, stderr, id: /megaswarm: run (\S+)/.exec(stderr)?.[1] };
+  return { code, stdout, stderr, opened, id: /megaswarm: run (\S+)/.exec(stderr)?.[1] };
 }
 
 function mockPanel(failOnce?: number) {
@@ -147,6 +149,7 @@ describe('megaswarm discuss', () => {
       panel: { A: panel.C, B: panel.A, C: 'custom-model' },
     });
     expect(result.stderr).toContain('budget: total 50000');
+    expect(result.opened).toEqual([expect.stringMatching(/^file:.*\/discussion.html$/)]);
     expect(fake.liveCalls).toBe(0);
     const dir = path.join(cwd, '.megaswarm', 'runs', result.id!);
     expect(await readFile(path.join(dir, 'script.js'), 'utf8')).not.toContain('throw new Error("no")');
@@ -172,11 +175,12 @@ describe('megaswarm discuss', () => {
     const res = await cli(['discuss', topic, '--runner', 'gateway', '--models', 'a/x,b/y,c/z'], env);
     expect(res.code).toBe(1);
     await writeFile(path.join(cwd, '.megaswarm', 'discuss.json'), 'not a valid auto profile');
-    const again = await cli(['run', '--resume', res.id!, '--runner', 'gateway', '--viz', '--no-open'], env);
+    const again = await cli(['run', '--resume', res.id!, '--runner', 'gateway', '--no-open'], env);
     expect(again.code, again.stderr).toBe(0);
     expect(fake.liveCalls).toBe(11);
     expect(JSON.parse(again.stdout).synthesis.recommendation).toBe('call-10.recommendation');
-    expect(again.stderr).toContain('megaswarm viz: saved file:');
+    expect(again.stderr).toMatch(/megaswarm viz: saved file:.*\/discussion.html/);
+    expect(again.opened).toEqual([]);
   });
 
   it('mixes Gateway with desktop Codex for a project and keeps those routes on resume', async () => {
@@ -255,6 +259,7 @@ describe('megaswarm discuss', () => {
     expect(res.stderr).toContain('megaswarm viz: http://127.0.0.1:');
     expect(JSON.parse(res.stdout).panel).toEqual(panel);
     expect(res.stderr).toContain('megaswarm viz: saved file:');
+    expect(res.opened).toEqual([]);
     const report = await readFile(path.join(cwd, '.megaswarm', 'runs', res.id!, 'discussion.html'), 'utf8');
     expect(report).toContain(panel.A);
     expect(report).toContain('dry-run #10.recommendation');

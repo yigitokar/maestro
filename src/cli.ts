@@ -39,18 +39,26 @@ import { FakeRunner, stubFromSchema } from './testing/fake-runner.js';
 import type { AgentRunner, Entry, LiveAgentStatus, Usage } from './types.js';
 import { MegaswarmError } from './types.js';
 import { addUsage, cacheReadRatio, totalInput } from './usage.js';
-import { exportVizHtml, exportVizWidget, readEventLines, serveViz } from './viz.js';
-import { type RunHandle, readOutcome, run, SAFE_ID } from './workflow.js';
+import {
+  exportVizHtml,
+  exportVizWidget,
+  type RunVizOptions,
+  readEventLines,
+  serveViz,
+  startRunViz,
+} from './viz.js';
+import { type RunHandle, type RunOptions, readOutcome, run, SAFE_ID } from './workflow.js';
 
 export const USAGE = `usage:
   megaswarm run <script.js> [--args <json>] [--args-file <file>] [--resume <runId>] [--budget <500k>]
                           [--dry-run] [--cwd <dir>] [--state-dir <dir>] [--tools-dir <dir>] [--concurrency <n>]
                           [--model <model>] [--runner <anthropic|codex|gemini|auto|gateway|openai>]
                           [--structured-mode <two-stage|submit-tool|single-stage>]
+                          [--no-viz] [--port <n>] [--no-open]
   megaswarm run --resume <runId> [options]     resume with the stored script.js and args.json
   megaswarm discuss "<topic>" [--models <a,b,c>] [--runner <auto|gateway>] [--json] [--dry-run]
                             [--budget <500k>] [--concurrency <n>] [--cwd <dir>] [--state-dir <dir>]
-                            [--structured-mode <two-stage|submit-tool|single-stage>] [--viz [--port <n>] [--no-open]]
+                            [--structured-mode <two-stage|submit-tool|single-stage>] [--no-viz] [--port <n>] [--no-open]
                                              three models propose, challenge and reply, then the third summarizes
                                              (default --models neon,astra,claude via auto: ${discussionModels().join(', ')})
   megaswarm replay <runId> [--from <node>] [script.js] [options]
@@ -78,9 +86,14 @@ export const USAGE = `usage:
   megaswarm mcp [--cwd <dir>] [--state-dir <dir>] [--tools-dir <dir>] [--budget <500k>] [--concurrency <n>]
               [--model <model>] [--runner <anthropic|codex|gemini|auto|gateway|openai>]
               [--structured-mode <two-stage|submit-tool|single-stage>] [--dry-run]
+              [--no-viz] [--port <n>] [--no-open]
                                              serve the Workflow tool over stdio as an MCP server
                                              (--budget is one pool for the whole session; exits 0 when stdin ends)
 
+  --viz              open the live timeline and save an HTML report (default for run, discuss, replay and mcp)
+  --no-open          keep the viewer and report without launching a browser
+  --no-viz           skip both the viewer and the report
+  --port <n>         local viewer port (default: a free port)
   --dry-run          run every agent with an in-memory fake runner (schema stubs, no network)
   --runner           agent runner: anthropic (default), codex, gemini, auto (routes by model), gateway, or openai;
                      --dry-run takes precedence
@@ -106,6 +119,8 @@ export interface CliIO {
   cwd: string;
   /** Install a SIGINT handler that stops the run (default true only for the real process). */
   handleSignals: boolean;
+  /** The CLI entry point supplies the system browser launcher. */
+  openBrowser?(url: string): void;
 }
 
 class UsageError extends Error {}
@@ -146,6 +161,7 @@ const BOOL_FLAGS = new Set([
   'help',
   'no-open',
   'viz',
+  'no-viz',
   'widget',
   'compact',
   'full',
@@ -174,7 +190,7 @@ function parseArgv(argv: string[]): Parsed {
     } else if (VALUE_FLAGS.has(name)) {
       const value = eq === -1 ? argv[++i] : a.slice(eq + 1);
       if (value === undefined) throw new UsageError(`--${name} needs a value`);
-      // Validate before creating a run, since --viz starts the viewer alongside the agents.
+      // Validate before creating a run, since the viewer starts alongside the agents.
       if (name === 'port') {
         const port = Number(value);
         if (!Number.isInteger(port) || port < 0 || port > 65_535)
@@ -246,10 +262,15 @@ export async function main(argv: string[], ioOverrides: Partial<CliIO> = {}): Pr
       io.stdout.write(`${USAGE}\n`);
       return 0;
     }
+    if (parsed.flags.has('viz') && parsed.flags.has('no-viz'))
+      throw new UsageError('use either --viz or --no-viz');
+    if (
+      (parsed.flags.has('viz') || parsed.flags.has('no-viz')) &&
+      !['run', 'discuss', 'replay', 'mcp'].includes(command)
+    )
+      throw new UsageError('--viz and --no-viz are only available with run, discuss, replay or mcp');
     if (command === 'discuss') return await discussCommand(parsed, io);
     if (parsed.flags.has('models')) throw new UsageError('--models is only available with discuss');
-    if (parsed.flags.has('viz') && command !== 'run')
-      throw new UsageError('--viz is only available for discussions');
     if (command === 'run') return await runCommand(parsed, io);
     if (command === 'replay') return await replayCommand(parsed, io);
     if (command === 'runs' || command === 'ls') return await runsCommand(parsed, io);
@@ -398,6 +419,8 @@ function writeResumeHint(p: Parsed, io: CliIO, { runId, runDir }: RunHandle): vo
   if (!SAFE_ID.test(runId) || !existsSync(path.join(runDir, 'script.js'))) return;
   const command = ['megaswarm', 'run', '--resume', runId];
   if (p.flags.has('dry-run')) command.push('--dry-run');
+  if (p.flags.has('no-viz')) command.push('--no-viz');
+  else if (p.flags.has('no-open')) command.push('--no-open');
   for (const key of [
     'runner',
     'model',
@@ -416,29 +439,14 @@ function writeResumeHint(p: Parsed, io: CliIO, { runId, runDir }: RunHandle): vo
   io.stderr.write(`megaswarm: resume with: ${command.join(' ')}\n`);
 }
 
-async function startDiscussionViz(p: Parsed, io: CliIO, handle: RunHandle): Promise<() => Promise<void>> {
-  const port = Number(str(p, 'port') ?? 0);
-  // A dry discussion can finish before the browser makes its first request.
-  const openSnapshot = p.flags.has('dry-run');
-  const save = async (html: string) => {
-    const file = path.join(handle.runDir, 'discussion.html');
-    await writeFile(file, html);
-    const url = pathToFileURL(file).href;
-    io.stderr.write(`megaswarm viz: saved ${url}\n`);
-    if (openSnapshot && !p.flags.has('no-open')) openBrowser(url);
+function runVizOptions(p: Parsed, io: CliIO): RunVizOptions | undefined {
+  if (p.flags.has('no-viz')) return undefined;
+  return {
+    port: Number(str(p, 'port') ?? 0),
+    dryRun: p.flags.has('dry-run'),
+    openBrowser: p.flags.has('no-open') ? undefined : io.openBrowser,
+    warn: (message) => io.stderr.write(`megaswarm viz: ${message}\n`),
   };
-  const server = await serveViz({
-    runDir: handle.runDir,
-    runId: handle.runId,
-    port,
-    onSnapshot: save,
-  });
-  io.stderr.write(`megaswarm viz: ${server.url}\n`);
-  if (!p.flags.has('no-open') && !openSnapshot) openBrowser(server.url);
-  return () =>
-    server.close().catch((err) => {
-      io.stderr.write(`megaswarm viz: could not save discussion.html: ${errorText(err)}\n`);
-    });
 }
 
 async function discussCommand(p: Parsed, io: CliIO): Promise<number> {
@@ -483,13 +491,17 @@ async function discussCommand(p: Parsed, io: CliIO): Promise<number> {
   const runner = exec.dryRun
     ? new FakeRunner((req, i) => ({ result: stubFromSchema(req.schema!, `dry-run #${i + 1}`) }))
     : exec.runner;
-  const handle = run({
-    ...exec,
-    runner,
-    scriptPath: discussionScript,
-    args: { topic, models },
-  });
-  return followRun(p, io, handle, exec.dryRun, p.flags.has('json') ? 'json' : 'text');
+  return followRun(
+    p,
+    io,
+    {
+      ...exec,
+      runner,
+      scriptPath: discussionScript,
+      args: { topic, models },
+    },
+    p.flags.has('json') ? 'json' : 'text',
+  );
 }
 
 async function runCommand(p: Parsed, io: CliIO): Promise<number> {
@@ -503,7 +515,7 @@ async function runCommand(p: Parsed, io: CliIO): Promise<number> {
   let discussion: { profile: DiscussionProfile; models: string[] } | undefined;
   const auto = str(p, 'runner') === 'auto';
   let resumeDiscussion = false;
-  if (resume && SAFE_ID.test(resume) && !scriptArg && (auto || p.flags.has('viz'))) {
+  if (resume && SAFE_ID.test(resume) && !scriptArg && (auto || !p.flags.has('no-viz'))) {
     const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
     const state = cliStateDir(p, io);
     const stored = path.join(state, 'runs', resume, 'script.js');
@@ -515,57 +527,59 @@ async function runCommand(p: Parsed, io: CliIO): Promise<number> {
       }
     }
   }
-  if (p.flags.has('viz') && !resumeDiscussion)
-    throw new UsageError('--viz requires discuss or a resumed discussion');
   const exec = await parseExecutionOptions(p, io, discussion);
   if (!exec) return 1;
 
-  const handle = run({
-    ...(scriptArg !== undefined ? { scriptPath: path.resolve(io.cwd, scriptArg) } : {}),
-    ...(exec.args !== undefined ? { args: exec.args } : {}),
-    ...(resume !== undefined ? { resumeFromRunId: resume } : {}),
-    ...(exec.stateDir !== undefined ? { stateDir: exec.stateDir } : {}),
-    ...(exec.toolsDir !== undefined ? { toolsDir: exec.toolsDir } : {}),
-    ...(exec.concurrency !== undefined ? { concurrency: exec.concurrency } : {}),
-    ...(exec.model !== undefined ? { model: exec.model } : {}),
-    runner: exec.runner,
-    cwd: exec.cwd,
-    budget: exec.budget,
-  });
-  return followRun(p, io, handle, exec.dryRun, resumeDiscussion ? 'json' : undefined);
+  return followRun(
+    p,
+    io,
+    {
+      ...exec,
+      scriptPath: scriptArg !== undefined ? path.resolve(io.cwd, scriptArg) : undefined,
+      resumeFromRunId: resume,
+    },
+    resumeDiscussion ? 'json' : undefined,
+  );
 }
 
 async function followRun(
   p: Parsed,
   io: CliIO,
-  handle: RunHandle,
-  dryRun: boolean,
+  opts: RunOptions,
   discussion?: 'text' | 'json',
 ): Promise<number> {
-  io.stderr.write(`megaswarm: run ${handle.runId}${dryRun ? ' (dry run)' : ''} in ${handle.runDir}\n`);
+  const viz = runVizOptions(p, io);
+  let report: string | undefined;
+  const onUrl = (url: string) => {
+    if (url.startsWith('file:')) report = url;
+    else io.stderr.write(`megaswarm viz: ${url}\n`);
+  };
+  const handle = run({
+    ...opts,
+    onRunStart: viz && ((run) => startRunViz(run, viz, onUrl, discussion ? 'discussion.html' : 'viz.html')),
+  });
+  const replay = opts.replayFrom;
+  const command = replay ? 'replay' : 'run';
+  const source = replay ? ` (from ${replay.runId}${replay.from ? ` --from ${replay.from}` : ''})` : '';
+  const mode = p.flags.has('dry-run') ? ' (dry run)' : '';
+  io.stderr.write(`megaswarm: ${command} ${handle.runId}${source}${mode} in ${handle.runDir}\n`);
   const detach = attachTerminalProgress(handle, io.stderr);
-  let closeViz: (() => Promise<void>) | undefined;
   const onSigint = () => handle.stop('interrupted (SIGINT)');
   if (io.handleSignals) process.once('SIGINT', onSigint);
   try {
-    if (discussion && p.flags.has('viz')) closeViz = await startDiscussionViz(p, io, handle);
-    const value = await handle.promise;
+    const value = await handle.promise.finally(() => {
+      detach();
+      if (report) io.stderr.write(`megaswarm viz: saved ${report}\n`);
+    });
     io.stdout.write(
       `${discussion === 'text' ? formatDiscussion(value) : JSON.stringify(value ?? null, null, 2)}\n`,
     );
     return 0;
   } catch (e) {
-    // A failed viewer startup must not leave the run making calls in the background.
-    if (discussion && p.flags.has('viz') && !closeViz) {
-      handle.stop('run failed');
-      await handle.promise.catch(() => {});
-    }
-    io.stderr.write(`megaswarm: run ${handle.runId} failed: ${errorText(e)}\n`);
+    io.stderr.write(`megaswarm: ${command} ${handle.runId} failed: ${errorText(e)}\n`);
     if (!(e instanceof MegaswarmError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
     return 1;
   } finally {
-    detach();
-    await closeViz?.();
     if (io.handleSignals) process.off('SIGINT', onSigint);
   }
 }
@@ -580,37 +594,11 @@ async function replayCommand(p: Parsed, io: CliIO): Promise<number> {
   const exec = await parseExecutionOptions(p, io);
   if (!exec) return 1;
 
-  const handle = run({
-    ...(scriptArg !== undefined ? { scriptPath: path.resolve(io.cwd, scriptArg) } : {}),
-    ...(exec.args !== undefined ? { args: exec.args } : {}),
-    replayFrom: { runId: sourceRunId, ...(from !== undefined ? { from } : {}) },
-    ...(exec.stateDir !== undefined ? { stateDir: exec.stateDir } : {}),
-    ...(exec.toolsDir !== undefined ? { toolsDir: exec.toolsDir } : {}),
-    ...(exec.concurrency !== undefined ? { concurrency: exec.concurrency } : {}),
-    ...(exec.model !== undefined ? { model: exec.model } : {}),
-    runner: exec.runner,
-    cwd: exec.cwd,
-    budget: exec.budget,
+  return followRun(p, io, {
+    ...exec,
+    scriptPath: scriptArg !== undefined ? path.resolve(io.cwd, scriptArg) : undefined,
+    replayFrom: { runId: sourceRunId, from },
   });
-  const fromNote = from ? ` --from ${from}` : '';
-  io.stderr.write(
-    `megaswarm: replay ${handle.runId} (from ${sourceRunId}${fromNote})${exec.dryRun ? ' (dry run)' : ''} in ${handle.runDir}\n`,
-  );
-  const detach = attachTerminalProgress(handle, io.stderr);
-  const onSigint = () => handle.stop('interrupted (SIGINT)');
-  if (io.handleSignals) process.once('SIGINT', onSigint);
-  try {
-    const value = await handle.promise;
-    io.stdout.write(`${JSON.stringify(value === undefined ? null : value, null, 2)}\n`);
-    return 0;
-  } catch (e) {
-    io.stderr.write(`megaswarm: replay ${handle.runId} failed: ${errorText(e)}\n`);
-    if (!(e instanceof MegaswarmError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
-    return 1;
-  } finally {
-    detach();
-    if (io.handleSignals) process.off('SIGINT', onSigint);
-  }
 }
 
 async function gcCommand(p: Parsed, io: CliIO): Promise<number> {
@@ -679,6 +667,7 @@ async function mcpCommand(p: Parsed, io: CliIO): Promise<number> {
   // A numeric budget becomes one Budget shared by every run of this server (createMcpServer).
   const server = await serveMcp(
     {
+      viz: runVizOptions(p, io),
       runner: dryRun
         ? new FakeRunner()
         : selectedRunner === 'codex'
@@ -1160,7 +1149,7 @@ async function vizCommand(p: Parsed, io: CliIO): Promise<number> {
   const port = Number(str(p, 'port') ?? 0);
   const server = await serveViz({ runDir, runId, port });
   io.stderr.write(`megaswarm viz: ${server.url}  (Ctrl-C to stop)\n`);
-  if (!p.flags.has('no-open')) openBrowser(server.url);
+  if (!p.flags.has('no-open')) io.openBrowser?.(server.url);
   await new Promise<void>((resolve) => {
     const stop = () => resolve();
     process.once('SIGINT', stop);
@@ -1171,7 +1160,7 @@ async function vizCommand(p: Parsed, io: CliIO): Promise<number> {
 }
 
 /** Best effort: a missing opener only means the user opens the printed URL themselves. */
-function openBrowser(url: string): void {
+export function openBrowser(url: string): void {
   const [cmd, args] =
     process.platform === 'darwin'
       ? ['open', [url]]
@@ -1258,7 +1247,7 @@ function invokedAsBin(): boolean {
 }
 
 if (invokedAsBin()) {
-  void main(process.argv.slice(2), { handleSignals: true }).then((code) => {
+  void main(process.argv.slice(2), { handleSignals: true, openBrowser }).then((code) => {
     process.exitCode = code;
   });
 }

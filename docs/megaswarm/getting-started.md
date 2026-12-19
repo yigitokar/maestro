@@ -69,6 +69,8 @@ A script starts with `export const meta` and ends with a top-level `return`. Eve
 megaswarm run review.js --args '{"diffRef":"main...HEAD"}' --dry-run
 ```
 
+A dry run opens the saved timeline in your browser. A live run opens the timeline while agents work. Use `--no-open` to skip opening the browser or `--no-viz` to skip the viewer and report.
+
 Progress is printed to stderr as a tree of phases and agents. The script's return value is printed to stdout as JSON.
 
 ## Run it for real
@@ -105,7 +107,7 @@ megaswarm show <runId>
 megaswarm viz <runId>
 ```
 
-`runs` lists the runs in this directory, `show` prints one run's agents and outcome, and `viz` opens a timeline of the run in the browser.
+`runs` lists the runs in this directory, `show` prints one run's agents and outcome, and `viz` reopens the timeline of the run in the browser.
 
 ## Next
 

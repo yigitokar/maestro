@@ -114,7 +114,7 @@ This lets one session work on any repository. Prefer giving a worktree of the re
 
 ## Server options
 
-The server takes `--cwd`, `--state-dir`, `--tools-dir`, `--budget`, `--concurrency`, `--model`, `--runner`, `--structured-mode` and `--dry-run`. See [Command line](/megaswarm/cli).
+The server takes `--cwd`, `--state-dir`, `--tools-dir`, `--budget`, `--concurrency`, `--model`, `--runner`, `--structured-mode`, `--dry-run`, `--no-open`, `--port` and `--no-viz`. See [Command line](/megaswarm/cli).
 
 `--budget` is one pool for the session: all runs the server starts spend from the same budget.
 
@@ -126,7 +126,9 @@ The `Workflow` tool's description lists the custom tools found in `.megaswarm/to
 
 ## Watching a run
 
-The timeline works for runs started through the server too:
+Each workflow opens its timeline automatically. In the same session, `WorkflowResult` includes `vizUrl` once the live server is ready and switches to the saved HTML file when the run ends. Use `megaswarm mcp --no-open` to keep the links without opening a browser, or `--no-viz` to skip the viewer and report.
+
+You can reopen a run by ID.
 
 ```bash
 megaswarm viz <runId> --cwd <repo>

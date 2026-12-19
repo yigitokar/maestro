@@ -167,7 +167,9 @@ Eval estimates cost per live agent call using the model selected by the runner. 
 
 The diff lists cases with edited arguments or expectations under **Changed Cases** and excludes them from `--fail-on-regression`. Older records without case hashes and individual workflow runs are compared by status.
 
-If the user wants to watch the run, give them this command:
+The CLI and `megaswarm mcp` open one timeline per run by default. Avoid opening a duplicate. When `WorkflowResult` includes `vizUrl`, share that link with the user. During the run it points to a local viewer. After completion it points to the saved HTML report. Use the final link in your summary. The report can include private prompts and tool traces.
+
+Use `--no-open` to keep the report without launching the browser or `--no-viz` to skip both. To reopen the viewer for a previous run, use the run's ID and directory.
 
 ```bash
 megaswarm viz <runId> --cwd <the run's cwd>

@@ -160,7 +160,7 @@ export {
 export { buildTools, READ_TOOL_NAMES, WRITE_TOOL_NAMES } from './tools.js';
 export * from './types.js';
 export { MegaswarmError as MaestroError } from './types.js';
-export type { VizEntryDetail, VizEntrySummary, VizServer, VizSnapshot } from './viz.js';
+export type { RunVizOptions, VizEntryDetail, VizEntrySummary, VizServer, VizSnapshot } from './viz.js';
 export { exportVizHtml, exportVizWidget, readEventLines, readSnapshot, serveViz } from './viz.js';
 export type { WidgetAgent, WidgetModel } from './viz-widget.js';
 export { vizWidget, widgetModel } from './viz-widget.js';

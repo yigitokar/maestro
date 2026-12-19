@@ -78,6 +78,8 @@ Run it:
 node bin/megaswarm run review.js --args '{"diffRef":"main...HEAD"}' --budget 300k
 ```
 
+Megaswarm opens the [live timeline](#watching-a-run-megaswarm-viz) automatically. Use `--no-open` to save the report without opening a browser, or `--no-viz` to skip both the viewer and report.
+
 Add `--dry-run` to try the workflow offline with answers generated from the schema. Include `--dry-run` again to resume or replay it. To switch between dry and live execution, start a new run.
 
 After editing the script, use the live run's ID to reuse successful calls and set a budget for the new attempt.
@@ -198,14 +200,14 @@ Agents call the OpenAI Responses API directly and use Megaswarm's own tools. A G
 
 ```bash
 megaswarm discuss "When one agent fails, should the entire workflow stop?" --dry-run
-megaswarm discuss "When one agent fails, should the entire workflow stop?" --viz
+megaswarm discuss "When one agent fails, should the entire workflow stop?"
 ```
 
 The default panel is Neon (`gemini-4-neon`), Astra (`gpt-6.3-astra`) and Claude (`claude-opus-5-5`). A live run uses Gemini credentials (`GEMINI_API_KEY` or `GOOGLE_API_KEY`), the signed-in Codex CLI and Anthropic credentials (`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`). The participants can read project files. Their contributions are shared across providers.
 
 Each model proposes an answer independently, challenges both peers, then replies to both challenges and explains what changed its mind. The third model reads the transcript in a fresh context and recommends a next step, preserving disagreements. The [workflow](examples/workflows/discuss.js) makes ten agent calls. Each call can take multiple model requests.
 
-Use `--models claude,neon,astra` to have Astra write the final brief, or supply three model IDs. Add `--json` for the full transcript and `--budget` to share an output-token budget across all rounds. The `--viz` flag also saves a standalone `discussion.html` in the run directory.
+Use `--models claude,neon,astra` to have Astra write the final brief, or supply three model IDs. Add `--json` for the full transcript and `--budget` to share an output-token budget across all rounds. Megaswarm saves the timeline and transcript as `discussion.html` in the run directory by default.
 
 You can route individual aliases through Vercel AI Gateway and use the desktop Codex CLI with a [project profile](docs/megaswarm/cli.md#megaswarm-discuss) in `.megaswarm/discuss.json`. When developing from a checkout, run `npm run build` and use `node bin/megaswarm discuss` to test that build. An older global installation may lack this command.
 
@@ -242,7 +244,7 @@ return await parallel([
 
 Megaswarm adds `board_post({ text })` and `board_read({})` to these agents. Posts become readable immediately. An active agent can get a short hint on its next tool step. A peer post never restarts a finished agent. Use the workflow script for inputs an agent must receive. Each resume or replay starts with empty boards and reruns participating agents. Posts are recorded in `events.jsonl`. Keep secrets off the board.
 
-Open `megaswarm viz <runId>` and click a dot on the timeline to see the post and which agents read it. `megaswarm inspect` and `WorkflowInspect` also include the relevant board history. A read means the tool returned the post to an agent.
+Click a dot on the timeline to see the post and which agents read it. `megaswarm inspect` and `WorkflowInspect` also include the relevant board history. A read means the tool returned the post to an agent.
 
 See [how delivery works](docs/megaswarm/agents-and-tools.md#shared-message-boards) and the [example workflow](examples/workflows/shared-board.js).
 
@@ -342,7 +344,7 @@ mkdir -p ~/.claude/skills/megaswarm-workflow-authoring && cp skill/SKILL.md ~/.c
 
 With the default runner the server uses the `ANTHROPIC_API_KEY` in Claude Code's environment. The agents' cost is billed to the account of this key. `mcp --runner codex` uses the Codex CLI session. `mcp --runner gemini` uses `GEMINI_API_KEY` (or `GOOGLE_API_KEY`). `mcp --runner auto` needs the keys of the providers the scripts' models route to. `mcp --runner gateway --model <provider/model>` uses `AI_GATEWAY_API_KEY` and bills through Vercel AI Gateway. `mcp --runner openai --model <model>` uses `OPENAI_API_KEY` and bills your OpenAI account.
 
-The `megaswarm mcp` server takes the `--cwd`, `--state-dir`, `--tools-dir`, `--budget`, `--concurrency`, `--model`, `--runner` and `--dry-run` options. `--budget` is one pool for the whole session: every run the server starts spends from the same `Budget` instance. stdout is the MCP channel and diagnostics go to stderr. When the client closes the connection (stdin ends) or the client process is gone, the server shuts down, runs in progress are stopped (their journals stay for resume) and the command exits with 0.
+The `megaswarm mcp` server takes the `--cwd`, `--state-dir`, `--tools-dir`, `--budget`, `--concurrency`, `--model`, `--runner`, `--dry-run`, `--no-viz`, `--no-open` and `--port` options. `--budget` is one pool for the whole session: every run the server starts spends from the same `Budget` instance. stdout is the MCP channel and diagnostics go to stderr. When the client closes the connection (stdin ends) or the client process is gone, the server shuts down, runs in progress are stopped (their journals stay for resume) and the command exits with 0.
 
 ## CLI
 
@@ -350,8 +352,8 @@ The `megaswarm mcp` server takes the `--cwd`, `--state-dir`, `--tools-dir`, `--b
 megaswarm run <script.js> [--args <json>] [--args-file f] [--resume <runId>] [--budget 500k]
                         [--dry-run] [--cwd d] [--state-dir d] [--tools-dir d] [--concurrency n] [--model m]
                         [--runner <anthropic|codex|gemini|gateway|openai|auto>]
-                        [--structured-mode <two-stage|submit-tool|single-stage>]
-megaswarm discuss "<topic>" [--models a,b,c] [--runner auto|gateway] [--json] [--dry-run] [--viz] [--budget 500k]
+                        [--structured-mode <two-stage|submit-tool|single-stage>] [--no-viz] [--no-open] [--port n]
+megaswarm discuss "<topic>" [--models a,b,c] [--runner auto|gateway] [--json] [--dry-run] [--no-viz] [--no-open] [--port n] [--budget 500k]
 megaswarm replay <runId> [--from <node>] [script.js] [options]
 megaswarm runs [--cwd d] [--state-dir d] [--limit n]          (alias: ls)
 megaswarm gc [--delete] [--force] [--cwd d]
@@ -359,7 +361,7 @@ megaswarm show <runId> [label-or-live-id] [--cwd d] [--state-dir d]
 megaswarm viz <runId> [--cwd d] [--state-dir d] [--port n] [--no-open] [--out f.html] [--widget]
 megaswarm mcp [--cwd d] [--state-dir d] [--tools-dir d] [--budget 500k] [--concurrency n] [--model m]
             [--runner <anthropic|codex|gemini|gateway|openai|auto>]
-            [--structured-mode <two-stage|submit-tool|single-stage>] [--dry-run]
+            [--structured-mode <two-stage|submit-tool|single-stage>] [--dry-run] [--no-viz] [--no-open] [--port n]
 ```
 
 `megaswarm run` writes the result to stdout as JSON, and progress goes to stderr. Ctrl-C stops the run and shows the resume command. `megaswarm runs` (`ls`) lists the stored runs from newest to oldest with status, duration, agent count and a token/cache summary. `megaswarm mcp` exits with 0 when stdin ends. There, `--budget` is not per run; it is one pool shared for the whole session.
@@ -382,11 +384,17 @@ The run directory also has `events.jsonl`. Every event carries a wall-clock time
 
 ## Watching a run: `megaswarm viz`
 
+`megaswarm run` (including resumes), `discuss`, `replay` and workflows started by `megaswarm mcp` open the timeline by default. When the run ends, the local server stops and the open tab keeps its data. Megaswarm saves `viz.html` in the run directory, or `discussion.html` for discussions. Dry runs and very short runs open the saved file directly. Reports include prompts, results and traces, so keep them private.
+
+Use `--no-open` to keep the viewer and report without launching a browser. Use `--no-viz` to disable both. The explicit `--viz` flag still works. The CLI prints links to stderr. In the owning MCP session, `WorkflowResult` includes `vizUrl` when available, pointing first to the live viewer and then to the saved file. Library calls and eval batches do not start a viewer by default.
+
+To reopen a run, use its ID.
+
 ```bash
 megaswarm viz <runId> --cwd <repo>
 ```
 
-The command opens the run's timeline in the browser:
+The timeline shows how agents worked together.
 - **Lanes:** each phase is a lane.
 - **Bars:** each agent is a bar. The thin line before a bar is the time the agent waited for a concurrency slot.
 - **Colors:** running, done, null, skipped and reused from cache.
