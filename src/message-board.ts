@@ -1,4 +1,4 @@
-import { type BoardActivity, type BoardPost, MaestroError, type ToolDef } from './types.js';
+import { type BoardActivity, type BoardPost, MegaswarmError, type ToolDef } from './types.js';
 
 const MAX_TEXT = 1_000;
 const MAX_POSTS_PER_AGENT = 16;
@@ -16,13 +16,13 @@ const NOTICE = 'New peer findings on the shared board. Use board_read if relevan
 
 export function checkBoard(name: string, tools: ToolDef[]): void {
   if (typeof name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(name)) {
-    throw new MaestroError(
+    throw new MegaswarmError(
       'agent(): board must be a name of 1 to 64 letters, digits, dots, _ or -, starting with a letter or digit',
       'tool_invalid',
     );
   }
   const conflict = tools.find((tool) => tool.name === 'board_post' || tool.name === 'board_read');
-  if (conflict) throw new MaestroError(`agent(): board already provides ${conflict.name}`, 'tool_invalid');
+  if (conflict) throw new MegaswarmError(`agent(): board already provides ${conflict.name}`, 'tool_invalid');
 }
 
 /** One named board in one attempt. The host serializes posts before yielding to any runner. */

@@ -12,7 +12,7 @@ import { type RunHandle, type RunOptions, readOutcome, run } from '../src/workfl
 let cwd: string;
 const handles: RunHandle[] = [];
 beforeEach(async () => {
-  cwd = await mkdtemp(path.join(os.tmpdir(), 'maestro-context-'));
+  cwd = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-context-'));
 });
 afterEach(async () => {
   for (const handle of handles) handle.stop();

@@ -5,7 +5,7 @@
 > v0.1 → v0.2 (review sonrası): journal anahtarı içerik adresli oldu, bütçeye giriş rezervasyonu ve tur içi abort geldi, izolasyon olmadan yazma aracı yok, semaforun ne zaman slot tuttuğu yazıldı, vm notu, blob eşiği, worktree gc, `meta.maxAgents`, koordinatör merge kalıbı, ADR-4.
 > v0.2 → v0.3: `vm` içinde `Date`/`Math` ezme kodu, yazan ajanın el ürünü branch (worktree yolu veya diff metni değil), Journal `get` yalnızca `ok` kayıtları döner.
 > v0.3 → v0.3.1: yazan ajanın branch'ini runtime açar (`git worktree add -B`), çıkış doğrulaması runtime'da, `branchName` şemadan çıktı.
-> v0.3.1 → v0.3.2 (ilk gerçek koşuların ölçümü sonrası): runner'da prompt caching (araçlar + sistem üzerinde açık breakpoint, transcript için otomatik breakpoint), `usage`'a cache okuma/yazma alanları, journal satırına denetim amaçlı `trace` (araç çağrıları + final metin) ve `maestro show`, Örnek 1'in skeptik prompt'una iddianın hangi diff hakkında olduğu.
+> v0.3.1 → v0.3.2 (ilk gerçek koşuların ölçümü sonrası): runner'da prompt caching (araçlar + sistem üzerinde açık breakpoint, transcript için otomatik breakpoint), `usage`'a cache okuma/yazma alanları, journal satırına denetim amaçlı `trace` (araç çağrıları + final metin) ve `megaswarm show`, Örnek 1'in skeptik prompt'una iddianın hangi diff hakkında olduğu.
 
 ---
 
@@ -173,7 +173,7 @@ Dosya: `<run-dir>/journal.jsonl`, satır başına bir Entry. Ayrıca `<run-dir>/
 - Append sonuç döndürülmeden önce tamamlanır.
 - **`get(key)` yalnızca `status === 'ok'` kaydı döner.** `null` (API hatası) ve `skipped` (bütçe veya kullanıcı atlaması) kayıtlar denetim ve log içindir, cache isabeti sayılmaz; resume'da o çağrı tekrar koşar. Bütçe artırılıp (`+500k`) resume edildiğinde yarıda kalan ajanların canlanması bu kuralla olur. Aynı `key` için birden fazla satır olabilir, `get` en son `ok` olanı döner.
 - 64 KB üstü `result`, `<run-dir>/blobs/<key>.json` dosyasına yazılır; satırda `{ blob: "<key>" }` referansı durur. Altı doğrudan satıra gömülür.
-- `trace` canlı koşunun denetim kaydıdır: ajanın araç çağrıları (sırayla, aracın hata verip vermediğiyle) ve final metni. Boş dönen ajanın neden boş döndüğü buradan okunur (`maestro show <runId> [label]`). Aynı 64 KB kuralı geçerlidir: büyük trace `<run-dir>/blobs/<key>.trace.json` dosyasına gider, satırda `{ blob: "<key>" }` ve `traceBlob: true` durur. Cache isabeti trace üretmez; isabetin trace'i onu yazan satırdadır.
+- `trace` canlı koşunun denetim kaydıdır: ajanın araç çağrıları (sırayla, aracın hata verip vermediğiyle) ve final metni. Boş dönen ajanın neden boş döndüğü buradan okunur (`megaswarm show <runId> [label]`). Aynı 64 KB kuralı geçerlidir: büyük trace `<run-dir>/blobs/<key>.trace.json` dosyasına gider, satırda `{ blob: "<key>" }` ve `traceBlob: true` durur. Cache isabeti trace üretmez; isabetin trace'i onu yazan satırdadır.
 
 **Hata halleri.**
 - Journal yazılamıyorsa run başlamaz. Yarı kayıtlı run resume edilemez olur, bu kabul edilemez.

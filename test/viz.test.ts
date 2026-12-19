@@ -1,4 +1,4 @@
-// `maestro viz` data path: events.jsonl written by run(), read back by the viz server and the export.
+// `megaswarm viz` data path: events.jsonl written by run(), read back by the viz server and the export.
 
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await mkdtemp(path.join(os.tmpdir(), 'maestro-viz-'));
+  const d = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-viz-'));
   dirs.push(d);
   return d;
 }
@@ -233,7 +233,7 @@ describe('viz server', () => {
     }
 
     const html = await exportVizHtml(first.runDir, 'r5');
-    const boot = JSON.parse(html.split('window.__MAESTRO__ = ')[1]!.split(';</script>')[0]!);
+    const boot = JSON.parse(html.split('window.__MEGASWARM__ = ')[1]!.split(';</script>')[0]!);
     expect(boot.details[`${key}|null|0`].error).toBe('boom 1');
     expect(boot.details[`${key}|null|1`].error).toBe('boom 2');
     expect(boot.details[`${key}|null`].error).toBe('boom 2');
@@ -286,7 +286,7 @@ describe('export', () => {
     expect(html).toContain('"mode":"static"');
     expect(html).not.toContain('</script><script>alert(1)');
     expect(html).toContain('\\u003c/script\\u003e');
-    const boot = JSON.parse(html.split('window.__MAESTRO__ = ')[1]!.split(';</script>')[0]!);
+    const boot = JSON.parse(html.split('window.__MEGASWARM__ = ')[1]!.split(';</script>')[0]!);
     expect(boot.snapshot.lines.length).toBeGreaterThan(5);
     expect(Object.keys(boot.details).length).toBeGreaterThanOrEqual(4);
   });
@@ -312,7 +312,7 @@ describe('export', () => {
     expect(html).not.toContain(payload);
     expect(html).toContain('id="board-tabs"');
     expect(html).toContain(BOARD_JS);
-    const boot = JSON.parse(html.split('window.__MAESTRO__ = ')[1]!.split(';</script>')[0]!);
+    const boot = JSON.parse(html.split('window.__MEGASWARM__ = ')[1]!.split(';</script>')[0]!);
     // Exercise the actual browser reducer, including any serialization by the build.
     const record = vm.runInNewContext(`${BOARD_JS}\nrecordBoardEvent`, {
       $: () => ({ addEventListener() {} }),
@@ -375,7 +375,7 @@ describe('export', () => {
     const boot = { mode: 'live' as const, runId: 'board', snapshot };
     const script = vizPage(boot).split('<script>')[2]!.split('</script>')[0]!;
     vm.runInNewContext(script, {
-      window: { __MAESTRO__: boot, innerWidth: 900, addEventListener() {} },
+      window: { __MEGASWARM__: boot, innerWidth: 900, addEventListener() {} },
       document: { getElementById, createElement: element, addEventListener() {} },
       fetch: async () => ({
         ok: true,
@@ -413,13 +413,14 @@ describe('export', () => {
       .map((s) => s.split('</script>')[0]!);
     expect(scripts).toHaveLength(2);
     for (const s of scripts) expect(() => new Function(s)).not.toThrow();
-    expect(html).toContain('<title>x&#60;y · maestro viz</title>');
+    expect(html).toContain('<title>x&#60;y · Megaswarm viz</title>');
+    expect(html).toContain('<span class="brand">Megaswarm</span>');
     const tricky = { a: '</script>\u2028&' };
     expect(JSON.parse(scriptJson(tricky))).toEqual(tricky);
   });
 });
 
-describe('maestro viz CLI', () => {
+describe('megaswarm viz CLI', () => {
   it('--out writes the self-contained page; a missing run or bad runId fails', async () => {
     const cwd = await tmp();
     await run({ cwd, runId: 'cli', runner: new FakeRunner(), script: SCRIPT }).promise;

@@ -116,7 +116,7 @@ export class ProgressTree {
   render(): string {
     const lines: string[] = [];
     lines.push(
-      `maestro: ${this.name ?? this.runId ?? 'workflow'}${this.name && this.runId ? ` (${this.runId})` : ''}`,
+      `megaswarm: ${this.name ?? this.runId ?? 'workflow'}${this.name && this.runId ? ` (${this.runId})` : ''}`,
     );
     lines.push(this.budgetLine());
     const logs = this.logs.slice(-this.maxLogLines);

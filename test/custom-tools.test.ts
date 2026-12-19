@@ -10,9 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkToolDef, loadToolsDir, makeToolRegistry } from '../src/custom-tools.js';
 import { FakeRunner } from '../src/testing/fake-runner.js';
-import { maestroToolDefinition, maestroToolDefinitionFor } from '../src/tool.js';
+import { megaswarmToolDefinition, megaswarmToolDefinitionFor } from '../src/tool.js';
 import { buildTools } from '../src/tools.js';
-import { MaestroError, type ToolDef } from '../src/types.js';
+import { MegaswarmError, type ToolDef } from '../src/types.js';
 import { run } from '../src/workflow.js';
 
 const EXAMPLE_TOOLS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'examples', 'tools');
@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-custom-tools-')));
+  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-custom-tools-')));
   dirs.push(d);
   return d;
 }
@@ -62,8 +62,8 @@ function toolInvalid(fn: () => unknown, fragment: string): void {
   } catch (e) {
     err = e;
   }
-  expect(err, `expected tool_invalid with "${fragment}"`).toBeInstanceOf(MaestroError);
-  expect((err as MaestroError).code).toBe('tool_invalid');
+  expect(err, `expected tool_invalid with "${fragment}"`).toBeInstanceOf(MegaswarmError);
+  expect((err as MegaswarmError).code).toBe('tool_invalid');
   expect((err as Error).message).toContain(fragment);
 }
 
@@ -158,7 +158,7 @@ export default [mk('b_one'), mk('b_two')];
     await expect(loadToolsDir(dir)).rejects.toThrow(/tools\/named\.js: no default export/);
   });
 
-  it('an edited tool file is loaded again (long-lived maestro mcp)', async () => {
+  it('an edited tool file is loaded again (long-lived megaswarm mcp)', async () => {
     const dir = await tmp();
     const file = path.join(dir, 'echo.js');
     await writeFile(file, ECHO_FILE('first'));
@@ -215,8 +215,8 @@ return await agent('look it up', { label: 'look', tools: ['read_file', 'echo'] }
 
   it('reads <stateDir>/tools by default; the agent gets the tool and the tool runs in the host', async () => {
     const cwd = await tmp();
-    await mkdir(path.join(cwd, '.maestro', 'tools'), { recursive: true });
-    await writeFile(path.join(cwd, '.maestro', 'tools', 'echo.js'), ECHO_FILE());
+    await mkdir(path.join(cwd, '.megaswarm', 'tools'), { recursive: true });
+    await writeFile(path.join(cwd, '.megaswarm', 'tools', 'echo.js'), ECHO_FILE());
     const runner = callingRunner();
     const h = run({ script: SCRIPT, cwd, runner });
     const logs: string[] = [];
@@ -267,7 +267,7 @@ return await agent('find papers', { tools: ['arxiv_search'] });`;
 
 describe('Workflow tool description', () => {
   it('lists the custom tools so the model writing a script knows their names', () => {
-    const def = maestroToolDefinition([
+    const def = megaswarmToolDefinition([
       echoTool({ description: 'Echo the text back.\nSecond line is left out.' }),
       echoTool({ name: 'stamp', write: true, description: 'Stamp a file.' }),
     ]);
@@ -275,17 +275,17 @@ describe('Workflow tool description', () => {
       'Custom tools for agent opts.tools:\n- echo: Echo the text back.\n- stamp (write tool: needs isolation): Stamp a file.',
     );
     expect(def.description).not.toContain('Second line');
-    expect(maestroToolDefinition().description).not.toContain('Custom tools for agent opts.tools');
+    expect(megaswarmToolDefinition().description).not.toContain('Custom tools for agent opts.tools');
   });
 
-  it('maestroToolDefinitionFor reads the same directory a run would, and says when it cannot load it', async () => {
+  it('megaswarmToolDefinitionFor reads the same directory a run would, and says when it cannot load it', async () => {
     const cwd = await tmp();
-    expect((await maestroToolDefinitionFor({ cwd, toolsDir: EXAMPLE_TOOLS })).description).toContain(
+    expect((await megaswarmToolDefinitionFor({ cwd, toolsDir: EXAMPLE_TOOLS })).description).toContain(
       '- arxiv_search: Search arXiv papers.',
     );
-    await mkdir(path.join(cwd, '.maestro', 'tools'), { recursive: true });
-    await writeFile(path.join(cwd, '.maestro', 'tools', 'bad.js'), 'export default 42;\n');
-    expect((await maestroToolDefinitionFor({ cwd })).description).toContain(
+    await mkdir(path.join(cwd, '.megaswarm', 'tools'), { recursive: true });
+    await writeFile(path.join(cwd, '.megaswarm', 'tools', 'bad.js'), 'export default 42;\n');
+    expect((await megaswarmToolDefinitionFor({ cwd })).description).toContain(
       'Custom tools failed to load, runs fail until fixed: tool_invalid: tools/bad.js: a tool must be an object',
     );
   });

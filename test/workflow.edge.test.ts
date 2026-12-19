@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-edge-')));
+  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-edge-')));
   dirs.push(d);
   return d;
 }
@@ -113,7 +113,7 @@ return { sync, p0: p[0], p1ok: typeof p[1] === 'string' };`,
     expect(runner.calls.map((c) => c.prompt)).toEqual(['z']);
   });
 
-  it('host MaestroErrors are readable by code and message inside the vm realm', async () => {
+  it('host MegaswarmErrors are readable by code and message inside the vm realm', async () => {
     const dir = await tmp();
     const { handle } = start(dir, {
       runner: new FakeRunner(),

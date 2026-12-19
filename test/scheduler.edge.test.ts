@@ -4,7 +4,7 @@
 import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { defaultConcurrency, Scheduler } from '../src/scheduler.js';
-import { LIMITS, MaestroError } from '../src/types.js';
+import { LIMITS, MegaswarmError } from '../src/types.js';
 
 function deferred<T = void>() {
   let resolve!: (v: T) => void;
@@ -51,8 +51,8 @@ function expectCode(fn: () => unknown, code: string): void {
   } catch (e) {
     caught = e;
   }
-  expect(caught).toBeInstanceOf(MaestroError);
-  expect((caught as MaestroError).code).toBe(code);
+  expect(caught).toBeInstanceOf(MegaswarmError);
+  expect((caught as MegaswarmError).code).toBe(code);
 }
 
 describe('semaphore size', () => {

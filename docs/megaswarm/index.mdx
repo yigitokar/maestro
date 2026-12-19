@@ -1,0 +1,46 @@
+---
+title: "Megaswarm"
+description: "Write a JavaScript workflow that runs AI agents in parallel, then passes their results to another agent."
+icon: "house"
+---
+
+The script below gives two reviewers the same file. One looks for bugs and the other for missing tests. They work independently. Once both have finished, a third agent reads their findings and ranks them.
+
+```js
+export const meta = { name: 'two-views', description: 'Ask two reviewers, then one judge' }
+
+const reviews = await parallel([
+  () => agent('Review src/journal.ts for correctness bugs.'),
+  () => agent('Review src/journal.ts for missing tests.'),
+])
+return agent(`Merge these two reviews into one ranked list:\n${reviews.filter(Boolean).join('\n---\n')}`)
+```
+
+## Running the script
+
+Save the example as `review.js`. Change `src/journal.ts` to a file in your project, then run it with the [CLI](/megaswarm/getting-started#install).
+
+```bash
+megaswarm run review.js --dry-run
+```
+
+A dry run uses simulated replies. Remove `--dry-run` to call the models. You can [choose a runner](/megaswarm/runners) for the whole workflow or select a model for each agent.
+
+If the last agent fails, [resume the run](/megaswarm/runs#resume) with its ID. Megaswarm can reuse the two completed reviews from the local journal.
+
+## Start here
+
+<Columns cols={2}>
+  <Card title="Quickstart" icon="bolt" href="/megaswarm/quickstart">
+    Connect Megaswarm to Claude Code and ask for a workflow. No code to write.
+  </Card>
+  <Card title="Getting started" icon="rocket" href="/megaswarm/getting-started">
+    Write a first workflow yourself, run it and resume it.
+  </Card>
+  <Card title="Writing workflows" icon="code" href="/megaswarm/workflows">
+    The script API and its rules.
+  </Card>
+  <Card title="Claude Code" icon="plug" href="/megaswarm/claude-code">
+    Let Claude write and start workflows for you.
+  </Card>
+</Columns>

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `maestro` CLI: a thin shell over run() and gc(). The script's return value goes to stdout as JSON,
+// `megaswarm` CLI: a thin shell over run() and gc(). The script's return value goes to stdout as JSON,
 // progress and diagnostics go to stderr. main() returns the exit code and never calls process.exit.
 
 import { spawn } from 'node:child_process';
@@ -19,6 +19,7 @@ import {
   discussionProfile,
   discussionScript,
   formatDiscussion,
+  isBundledDiscussion,
 } from './discuss.js';
 import { diffEvalRuns, formatEvalDiff, formatEvalSummary, listEvalRecords, runEval } from './eval.js';
 import { EVENT_LOG_FILE } from './event-log.js';
@@ -33,47 +34,48 @@ import { attachTerminalProgress, formatLiveAgent, type ProgressStream } from './
 import { defaultModelRoute, RoutingRunner } from './routing-runner.js';
 import { AnthropicRunner, type StructuredMode } from './runner.js';
 import { parseScript } from './runtime.js';
+import { resolveStateDir } from './state-dir.js';
 import { FakeRunner, stubFromSchema } from './testing/fake-runner.js';
 import type { AgentRunner, Entry, LiveAgentStatus, Usage } from './types.js';
-import { MaestroError } from './types.js';
+import { MegaswarmError } from './types.js';
 import { addUsage, cacheReadRatio, totalInput } from './usage.js';
 import { exportVizHtml, exportVizWidget, readEventLines, serveViz } from './viz.js';
 import { type RunHandle, readOutcome, run, SAFE_ID } from './workflow.js';
 
 export const USAGE = `usage:
-  maestro run <script.js> [--args <json>] [--args-file <file>] [--resume <runId>] [--budget <500k>]
+  megaswarm run <script.js> [--args <json>] [--args-file <file>] [--resume <runId>] [--budget <500k>]
                           [--dry-run] [--cwd <dir>] [--state-dir <dir>] [--tools-dir <dir>] [--concurrency <n>]
                           [--model <model>] [--runner <anthropic|codex|gemini|auto|gateway|openai>]
                           [--structured-mode <two-stage|submit-tool|single-stage>]
-  maestro run --resume <runId> [options]     resume with the stored script.js and args.json
-  maestro discuss "<topic>" [--models <a,b,c>] [--runner <auto|gateway>] [--json] [--dry-run]
+  megaswarm run --resume <runId> [options]     resume with the stored script.js and args.json
+  megaswarm discuss "<topic>" [--models <a,b,c>] [--runner <auto|gateway>] [--json] [--dry-run]
                             [--budget <500k>] [--concurrency <n>] [--cwd <dir>] [--state-dir <dir>]
                             [--structured-mode <two-stage|submit-tool|single-stage>] [--viz [--port <n>] [--no-open]]
                                              three models propose, challenge and reply, then the third summarizes
                                              (default --models neon,astra,claude via auto: ${discussionModels().join(', ')})
-  maestro replay <runId> [--from <node>] [script.js] [options]
+  megaswarm replay <runId> [--from <node>] [script.js] [options]
                                              fork upstream cached agents into a new runId and re-execute live from <node>
                                              (<node>: unique label, #index, unique key prefix, or phase:<title>; original run stays untouched)
-  maestro runs [--cwd <dir>] [--state-dir <dir>] [--limit <n>]
+  megaswarm runs [--cwd <dir>] [--state-dir <dir>] [--limit <n>]
                                              list runs newest-first with status, agents and token usage (alias: ls)
-  maestro gc [--delete] [--force] [--cwd <dir>]
-  maestro show <runId> [label-or-live-id] [--compact] [--full] [--json] [--cwd <dir>] [--state-dir <dir>]
+  megaswarm gc [--delete] [--force] [--cwd <dir>]
+  megaswarm show <runId> [label-or-live-id] [--compact] [--full] [--json] [--cwd <dir>] [--state-dir <dir>]
                                              list completed agents and latest recorded live activity; with a label (or key prefix), print
                                              that agent's trace: tool calls, final text, result, error
-  maestro inspect <runId> [label-or-key] [--compact] [--full] [--json] [--cwd <dir>] [--state-dir <dir>]
+  megaswarm inspect <runId> [label-or-key] [--compact] [--full] [--json] [--cwd <dir>] [--state-dir <dir>]
                                              agent-friendly diagnostic summary: failed nodes, input/output previews (--full for complete recorded fields), and relevant upstream state
-  maestro eval <script.js> --cases <file> [--grader <file.js>] [--name <evalId>] [--from-eval <evalId>] [--from <node>]
+  megaswarm eval <script.js> --cases <file> [--grader <file.js>] [--name <evalId>] [--from-eval <evalId>] [--from <node>]
                            [--only <ids>] [--limit <n>] [--case-concurrency <n>] [--json] [run options]
                                              run a workflow across an eval dataset (JSON/JSONL) and save results under <state-dir>/evals/
-  maestro eval diff <run-a> <run-b> [--json] [--fail-on-regression] [--cwd <dir>] [--state-dir <dir>]
+  megaswarm eval diff <run-a> <run-b> [--json] [--fail-on-regression] [--cwd <dir>] [--state-dir <dir>]
                                              side-by-side comparison: score delta, fixed vs regressions, tokens/cost and [CACHE HIT] ratio
-  maestro eval ls [--limit <n>] [--json] [--cwd <dir>] [--state-dir <dir>]
+  megaswarm eval ls [--limit <n>] [--json] [--cwd <dir>] [--state-dir <dir>]
                                              list saved eval runs newest-first
-  maestro viz <runId> [--cwd <dir>] [--state-dir <dir>] [--port <n>] [--no-open] [--out <file.html>] [--widget]
+  megaswarm viz <runId> [--cwd <dir>] [--state-dir <dir>] [--port <n>] [--no-open] [--out <file.html>] [--widget]
                                              open a run's timeline in the browser; it follows a live run
                                              (--out writes the page as one self-contained HTML file instead;
                                              --widget prints a snapshot fragment for a chat's inline widget tool)
-  maestro mcp [--cwd <dir>] [--state-dir <dir>] [--tools-dir <dir>] [--budget <500k>] [--concurrency <n>]
+  megaswarm mcp [--cwd <dir>] [--state-dir <dir>] [--tools-dir <dir>] [--budget <500k>] [--concurrency <n>]
               [--model <model>] [--runner <anthropic|codex|gemini|auto|gateway|openai>]
               [--structured-mode <two-stage|submit-tool|single-stage>] [--dry-run]
                                              serve the Workflow tool over stdio as an MCP server
@@ -87,6 +89,7 @@ export const USAGE = `usage:
   gemini             requires GEMINI_API_KEY (or GOOGLE_API_KEY); defaults to gemini-4-hydrogen
   gateway            requires AI_GATEWAY_API_KEY and provider/model IDs via --model or agent opts.model
   openai             requires OPENAI_API_KEY and OpenAI model IDs (gpt-6.2-astra) via --model or agent opts.model
+  --state-dir        project state (default <cwd>/.megaswarm, reuses an existing .maestro if present alone)
   --tools-dir        custom tools agents may name in opts.tools: *.js files that default-export a tool
                      (default <state-dir>/tools)
   gc                 lists dirty worktrees and merged / unmerged wf/* branches; deletes only with --delete
@@ -94,9 +97,9 @@ export const USAGE = `usage:
                      unmerged branches)`;
 
 export interface CliIO {
-  /** MCP channel input for `maestro mcp` (default process.stdin); the server ends when it ends. */
+  /** MCP channel input for `megaswarm mcp` (default process.stdin); the server ends when it ends. */
   stdin: Readable;
-  /** `maestro mcp` writes JSON-RPC here, so it must then be a real Writable (default process.stdout). */
+  /** `megaswarm mcp` writes JSON-RPC here, so it must then be a real Writable (default process.stdout). */
   stdout: { write(chunk: string): unknown };
   stderr: ProgressStream;
   env: Record<string, string | undefined>;
@@ -259,10 +262,10 @@ export async function main(argv: string[], ioOverrides: Partial<CliIO> = {}): Pr
     throw new UsageError(`unknown command "${command}"`);
   } catch (e) {
     if (e instanceof UsageError) {
-      io.stderr.write(`maestro: ${e.message}\n${USAGE}\n`);
+      io.stderr.write(`megaswarm: ${e.message}\n${USAGE}\n`);
       return 1;
     }
-    io.stderr.write(`maestro: ${errorText(e)}\n`);
+    io.stderr.write(`megaswarm: ${errorText(e)}\n`);
     return 1;
   }
 }
@@ -324,7 +327,7 @@ async function parseExecutionOptions(
   else if (selectedRunner === 'gemini') {
     if (!geminiApiKey) {
       io.stderr.write(
-        'maestro: GEMINI_API_KEY (or GOOGLE_API_KEY) is missing or blank. Export the key first, or use --dry-run for offline runs.\n',
+        'megaswarm: GEMINI_API_KEY (or GOOGLE_API_KEY) is missing or blank. Export the key first, or use --dry-run for offline runs.\n',
       );
       return null;
     }
@@ -337,7 +340,7 @@ async function parseExecutionOptions(
       const apiKey = await discussionGatewayKey(cwd, io.env);
       if (!apiKey) throw new Error('discuss needs AI_GATEWAY_API_KEY in the environment or .env.local');
       gateway = new GatewayRunner({ apiKey, structuredMode });
-      io.stderr.write(`maestro: Vercel AI Gateway for ${viaGateway.join(', ')}\n`);
+      io.stderr.write(`megaswarm: Vercel AI Gateway for ${viaGateway.join(', ')}\n`);
     }
     const desktop =
       discussion?.profile.desktopCodex &&
@@ -351,7 +354,7 @@ async function parseExecutionOptions(
   } else if (selectedRunner === 'gateway') {
     if (!io.env.AI_GATEWAY_API_KEY?.trim()) {
       io.stderr.write(
-        'maestro: AI_GATEWAY_API_KEY is missing or blank. Export the key first, or use --dry-run for offline runs.\n',
+        'megaswarm: AI_GATEWAY_API_KEY is missing or blank. Export the key first, or use --dry-run for offline runs.\n',
       );
       return null;
     }
@@ -359,7 +362,7 @@ async function parseExecutionOptions(
   } else if (selectedRunner === 'openai') {
     if (!io.env.OPENAI_API_KEY?.trim()) {
       io.stderr.write(
-        'maestro: OPENAI_API_KEY is missing or blank. Export the key first, or use --dry-run for offline runs.\n',
+        'megaswarm: OPENAI_API_KEY is missing or blank. Export the key first, or use --dry-run for offline runs.\n',
       );
       return null;
     }
@@ -367,7 +370,7 @@ async function parseExecutionOptions(
   } else {
     if (!io.env.ANTHROPIC_API_KEY) {
       io.stderr.write(
-        'maestro: ANTHROPIC_API_KEY is not set. Agents call the Anthropic API; export the key first, ' +
+        'megaswarm: ANTHROPIC_API_KEY is not set. Agents call the Anthropic API; export the key first, ' +
           'or use --dry-run to run the script against an in-memory fake runner.\n',
       );
       return null;
@@ -393,7 +396,7 @@ async function parseExecutionOptions(
 /** Resume reads the saved script and args. Keep execution settings, never echo the args or replay selector. */
 function writeResumeHint(p: Parsed, io: CliIO, { runId, runDir }: RunHandle): void {
   if (!SAFE_ID.test(runId) || !existsSync(path.join(runDir, 'script.js'))) return;
-  const command = ['maestro', 'run', '--resume', runId];
+  const command = ['megaswarm', 'run', '--resume', runId];
   if (p.flags.has('dry-run')) command.push('--dry-run');
   for (const key of [
     'runner',
@@ -410,7 +413,7 @@ function writeResumeHint(p: Parsed, io: CliIO, { runId, runDir }: RunHandle): vo
     const quoted = /^[\w./:+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
     command.push(`--${key}`, quoted);
   }
-  io.stderr.write(`maestro: resume with: ${command.join(' ')}\n`);
+  io.stderr.write(`megaswarm: resume with: ${command.join(' ')}\n`);
 }
 
 async function startDiscussionViz(p: Parsed, io: CliIO, handle: RunHandle): Promise<() => Promise<void>> {
@@ -421,7 +424,7 @@ async function startDiscussionViz(p: Parsed, io: CliIO, handle: RunHandle): Prom
     const file = path.join(handle.runDir, 'discussion.html');
     await writeFile(file, html);
     const url = pathToFileURL(file).href;
-    io.stderr.write(`maestro viz: saved ${url}\n`);
+    io.stderr.write(`megaswarm viz: saved ${url}\n`);
     if (openSnapshot && !p.flags.has('no-open')) openBrowser(url);
   };
   const server = await serveViz({
@@ -430,11 +433,11 @@ async function startDiscussionViz(p: Parsed, io: CliIO, handle: RunHandle): Prom
     port,
     onSnapshot: save,
   });
-  io.stderr.write(`maestro viz: ${server.url}\n`);
+  io.stderr.write(`megaswarm viz: ${server.url}\n`);
   if (!p.flags.has('no-open') && !openSnapshot) openBrowser(server.url);
   return () =>
     server.close().catch((err) => {
-      io.stderr.write(`maestro viz: could not save discussion.html: ${errorText(err)}\n`);
+      io.stderr.write(`megaswarm viz: could not save discussion.html: ${errorText(err)}\n`);
     });
 }
 
@@ -502,12 +505,9 @@ async function runCommand(p: Parsed, io: CliIO): Promise<number> {
   let resumeDiscussion = false;
   if (resume && SAFE_ID.test(resume) && !scriptArg && (auto || p.flags.has('viz'))) {
     const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
-    const state = path.resolve(io.cwd, str(p, 'state-dir') ?? path.join(cwd, '.maestro'));
+    const state = cliStateDir(p, io);
     const stored = path.join(state, 'runs', resume, 'script.js');
-    if (
-      existsSync(stored) &&
-      (await readFile(stored, 'utf8')) === (await readFile(discussionScript, 'utf8'))
-    ) {
+    if (existsSync(stored) && (await isBundledDiscussion(stored))) {
       resumeDiscussion = true;
       if (auto) {
         const args = JSON.parse(await readFile(path.join(state, 'runs', resume, 'args.json'), 'utf8'));
@@ -542,7 +542,7 @@ async function followRun(
   dryRun: boolean,
   discussion?: 'text' | 'json',
 ): Promise<number> {
-  io.stderr.write(`maestro: run ${handle.runId}${dryRun ? ' (dry run)' : ''} in ${handle.runDir}\n`);
+  io.stderr.write(`megaswarm: run ${handle.runId}${dryRun ? ' (dry run)' : ''} in ${handle.runDir}\n`);
   const detach = attachTerminalProgress(handle, io.stderr);
   let closeViz: (() => Promise<void>) | undefined;
   const onSigint = () => handle.stop('interrupted (SIGINT)');
@@ -560,8 +560,8 @@ async function followRun(
       handle.stop('run failed');
       await handle.promise.catch(() => {});
     }
-    io.stderr.write(`maestro: run ${handle.runId} failed: ${errorText(e)}\n`);
-    if (!(e instanceof MaestroError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
+    io.stderr.write(`megaswarm: run ${handle.runId} failed: ${errorText(e)}\n`);
+    if (!(e instanceof MegaswarmError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
     return 1;
   } finally {
     detach();
@@ -594,7 +594,7 @@ async function replayCommand(p: Parsed, io: CliIO): Promise<number> {
   });
   const fromNote = from ? ` --from ${from}` : '';
   io.stderr.write(
-    `maestro: replay ${handle.runId} (from ${sourceRunId}${fromNote})${exec.dryRun ? ' (dry run)' : ''} in ${handle.runDir}\n`,
+    `megaswarm: replay ${handle.runId} (from ${sourceRunId}${fromNote})${exec.dryRun ? ' (dry run)' : ''} in ${handle.runDir}\n`,
   );
   const detach = attachTerminalProgress(handle, io.stderr);
   const onSigint = () => handle.stop('interrupted (SIGINT)');
@@ -604,8 +604,8 @@ async function replayCommand(p: Parsed, io: CliIO): Promise<number> {
     io.stdout.write(`${JSON.stringify(value === undefined ? null : value, null, 2)}\n`);
     return 0;
   } catch (e) {
-    io.stderr.write(`maestro: replay ${handle.runId} failed: ${errorText(e)}\n`);
-    if (!(e instanceof MaestroError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
+    io.stderr.write(`megaswarm: replay ${handle.runId} failed: ${errorText(e)}\n`);
+    if (!(e instanceof MegaswarmError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
     return 1;
   } finally {
     detach();
@@ -656,21 +656,21 @@ async function mcpCommand(p: Parsed, io: CliIO): Promise<number> {
   const geminiApiKey = geminiKeyFromEnv(io.env);
   // stdout is the MCP channel: diagnostics go to stderr only.
   if (!dryRun && selectedRunner === 'anthropic' && !io.env.ANTHROPIC_API_KEY) {
-    io.stderr.write('maestro mcp: ANTHROPIC_API_KEY is not set; Workflow runs will fail until it is.\n');
+    io.stderr.write('megaswarm mcp: ANTHROPIC_API_KEY is not set; Workflow runs will fail until it is.\n');
   }
   if (!dryRun && selectedRunner === 'gemini' && !geminiApiKey) {
     io.stderr.write(
-      'maestro mcp: GEMINI_API_KEY (or GOOGLE_API_KEY) is missing or blank; Workflow runs will fail until it is set.\n',
+      'megaswarm mcp: GEMINI_API_KEY (or GOOGLE_API_KEY) is missing or blank; Workflow runs will fail until it is set.\n',
     );
   }
   if (!dryRun && selectedRunner === 'gateway' && !io.env.AI_GATEWAY_API_KEY?.trim()) {
     io.stderr.write(
-      'maestro mcp: AI_GATEWAY_API_KEY is missing or blank; Workflow runs will fail until it is set.\n',
+      'megaswarm mcp: AI_GATEWAY_API_KEY is missing or blank; Workflow runs will fail until it is set.\n',
     );
   }
   if (!dryRun && selectedRunner === 'openai' && !io.env.OPENAI_API_KEY?.trim()) {
     io.stderr.write(
-      'maestro mcp: OPENAI_API_KEY is missing or blank; Workflow runs will fail until it is set.\n',
+      'megaswarm mcp: OPENAI_API_KEY is missing or blank; Workflow runs will fail until it is set.\n',
     );
   }
   const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
@@ -720,7 +720,7 @@ async function mcpCommand(p: Parsed, io: CliIO): Promise<number> {
     // the server would stay behind for good. Only for the real process: a test's main() has no client.
     if (io.handleSignals) {
       const stopWatching = watchParent(() => {
-        io.stderr.write('maestro mcp: the client process is gone; shutting down.\n');
+        io.stderr.write('megaswarm mcp: the client process is gone; shutting down.\n');
         close();
       });
       const done = server.onclose;
@@ -754,6 +754,13 @@ export function watchParent(
   return () => clearInterval(timer);
 }
 
+// An explicit --state-dir is relative to the shell, even when --cwd points elsewhere.
+function cliStateDir(p: Parsed, io: CliIO): string {
+  const override = str(p, 'state-dir');
+  if (override !== undefined) return path.resolve(io.cwd, override);
+  return resolveStateDir(path.resolve(io.cwd, str(p, 'cwd') ?? '.'));
+}
+
 async function runsCommand(p: Parsed, io: CliIO): Promise<number> {
   if (p.positionals.length > 0) throw new UsageError(`unexpected arguments: ${p.positionals.join(' ')}`);
   const limitArg = str(p, 'limit');
@@ -764,9 +771,7 @@ async function runsCommand(p: Parsed, io: CliIO): Promise<number> {
       throw new UsageError(`--limit must be a positive integer, got "${limitArg}"`);
     }
   }
-  const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
-  const stateDirArg = str(p, 'state-dir');
-  const stateDir = stateDirArg !== undefined ? path.resolve(io.cwd, stateDirArg) : path.join(cwd, '.maestro');
+  const stateDir = cliStateDir(p, io);
   const runsDir = path.join(stateDir, 'runs');
   if (!existsSync(runsDir)) {
     io.stdout.write(`(no runs in ${runsDir})\n`);
@@ -926,15 +931,13 @@ async function showCommand(p: Parsed, io: CliIO): Promise<number> {
   if (runId === undefined) throw new UsageError('show needs a runId');
   if (extra.length > 0) throw new UsageError(`unexpected arguments: ${extra.join(' ')}`);
   if (!SAFE_ID.test(runId)) throw new UsageError(`invalid runId "${runId}"`);
-  const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
-  const stateDirArg = str(p, 'state-dir');
-  const stateDir = stateDirArg !== undefined ? path.resolve(io.cwd, stateDirArg) : path.join(cwd, '.maestro');
+  const stateDir = cliStateDir(p, io);
   const runDir = path.join(stateDir, 'runs', runId);
   let rows: Entry[];
   try {
     rows = await readEntries(runDir);
   } catch (e) {
-    io.stderr.write(`maestro: no journal for run ${runId} in ${runDir} (${errorText(e)})\n`);
+    io.stderr.write(`megaswarm: no journal for run ${runId} in ${runDir} (${errorText(e)})\n`);
     return 1;
   }
   const live = new Map<number, LiveAgentStatus>();
@@ -969,7 +972,7 @@ async function showCommand(p: Parsed, io: CliIO): Promise<number> {
   if (picked.length === 0) picked = rows.filter((r) => r.key.startsWith(label));
   if (picked.length === 0) {
     if (livePicked.length) return 0;
-    io.stderr.write(`maestro: no agent labelled "${label}" in run ${runId}\n`);
+    io.stderr.write(`megaswarm: no agent labelled "${label}" in run ${runId}\n`);
     return 1;
   }
   for (const row of picked) io.stdout.write(`${await showRow(runDir, row)}\n`);
@@ -981,9 +984,7 @@ async function inspectCommand(p: Parsed, io: CliIO): Promise<number> {
   if (runId === undefined) throw new UsageError('inspect needs a runId');
   if (extra.length > 0) throw new UsageError(`unexpected arguments: ${extra.join(' ')}`);
   if (!SAFE_ID.test(runId)) throw new UsageError(`invalid runId "${runId}"`);
-  const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
-  const stateDirArg = str(p, 'state-dir');
-  const stateDir = stateDirArg !== undefined ? path.resolve(io.cwd, stateDirArg) : path.join(cwd, '.maestro');
+  const stateDir = cliStateDir(p, io);
   const runDir = path.join(stateDir, 'runs', runId);
   const report = await inspectRun(runDir, runId, {
     compact: p.flags.has('compact'),
@@ -1064,7 +1065,7 @@ async function evalRunCommand(p: Parsed, io: CliIO): Promise<number> {
     onCaseComplete: (res, idx, total) => {
       const icon = res.status === 'pass' ? '✓' : res.status === 'fail' ? '✗' : '!';
       const hitTag = res.journalCacheHits > 0 ? ` [${res.journalCacheHits}/${res.agentCalls} CACHE HIT]` : '';
-      io.stderr.write(`maestro eval: [${idx + 1}/${total}] ${icon} ${res.id} (${res.status})${hitTag}\n`);
+      io.stderr.write(`megaswarm eval: [${idx + 1}/${total}] ${icon} ${res.id} (${res.status})${hitTag}\n`);
     },
   });
 
@@ -1079,12 +1080,10 @@ async function evalRunCommand(p: Parsed, io: CliIO): Promise<number> {
 async function evalDiffCommand(p: Parsed, io: CliIO): Promise<number> {
   const [, runA, runB, ...extra] = p.positionals;
   if (runA === undefined || runB === undefined) {
-    throw new UsageError('eval diff requires two run IDs: maestro eval diff <run-a> <run-b>');
+    throw new UsageError('eval diff requires two run IDs: megaswarm eval diff <run-a> <run-b>');
   }
   if (extra.length > 0) throw new UsageError(`unexpected arguments: ${extra.join(' ')}`);
-  const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
-  const stateDirArg = str(p, 'state-dir');
-  const stateDir = stateDirArg !== undefined ? path.resolve(io.cwd, stateDirArg) : path.join(cwd, '.maestro');
+  const stateDir = cliStateDir(p, io);
   const diff = await diffEvalRuns(stateDir, runA, runB);
   if (p.flags.has('json')) {
     io.stdout.write(`${JSON.stringify(diff, null, 2)}\n`);
@@ -1107,9 +1106,7 @@ async function evalListCommand(p: Parsed, io: CliIO): Promise<number> {
       throw new UsageError(`--limit must be a positive integer, got "${limitArg}"`);
     }
   }
-  const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
-  const stateDirArg = str(p, 'state-dir');
-  const stateDir = stateDirArg !== undefined ? path.resolve(io.cwd, stateDirArg) : path.join(cwd, '.maestro');
+  const stateDir = cliStateDir(p, io);
   const records = await listEvalRecords(stateDir, limit);
   if (p.flags.has('json')) {
     io.stdout.write(`${JSON.stringify(records, null, 2)}\n`);
@@ -1137,12 +1134,10 @@ async function vizCommand(p: Parsed, io: CliIO): Promise<number> {
   if (runId === undefined) throw new UsageError('viz needs a runId');
   if (extra.length > 0) throw new UsageError(`unexpected arguments: ${extra.join(' ')}`);
   if (!SAFE_ID.test(runId)) throw new UsageError(`invalid runId "${runId}"`);
-  const cwd = path.resolve(io.cwd, str(p, 'cwd') ?? '.');
-  const stateDirArg = str(p, 'state-dir');
-  const stateDir = stateDirArg !== undefined ? path.resolve(io.cwd, stateDirArg) : path.join(cwd, '.maestro');
+  const stateDir = cliStateDir(p, io);
   const runDir = path.join(stateDir, 'runs', runId);
   if (!existsSync(runDir)) {
-    io.stderr.write(`maestro: no run ${runId} in ${path.dirname(runDir)}\n`);
+    io.stderr.write(`megaswarm: no run ${runId} in ${path.dirname(runDir)}\n`);
     return 1;
   }
   const out = str(p, 'out');
@@ -1164,7 +1159,7 @@ async function vizCommand(p: Parsed, io: CliIO): Promise<number> {
   }
   const port = Number(str(p, 'port') ?? 0);
   const server = await serveViz({ runDir, runId, port });
-  io.stderr.write(`maestro viz: ${server.url}  (Ctrl-C to stop)\n`);
+  io.stderr.write(`megaswarm viz: ${server.url}  (Ctrl-C to stop)\n`);
   if (!p.flags.has('no-open')) openBrowser(server.url);
   await new Promise<void>((resolve) => {
     const stop = () => resolve();

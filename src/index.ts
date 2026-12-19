@@ -1,4 +1,4 @@
-// Public API of maestro-workflows: the Workflow tool surface plus every component behind it.
+// Public API of megaswarm: the Workflow tool surface plus every component behind it.
 
 export type { BudgetLease, BudgetOptions, BudgetTick } from './budget.js';
 export { Budget, parseBudgetDirective } from './budget.js';
@@ -141,12 +141,15 @@ export type {
   WorkflowToolInput,
   WorkflowToolResult,
 } from './tool.js';
+// Keep existing imports working when consumers switch their package specifier.
 export {
   handleWorkflowReplayCall,
   handleWorkflowToolCall,
   liveWorkflowAgents,
-  maestroToolDefinition,
-  maestroToolDefinitionFor,
+  megaswarmToolDefinition,
+  megaswarmToolDefinition as maestroToolDefinition,
+  megaswarmToolDefinitionFor,
+  megaswarmToolDefinitionFor as maestroToolDefinitionFor,
   sendWorkflowAgentMessage,
   skipWorkflowAgent,
   stopWorkflowRun,
@@ -156,6 +159,7 @@ export {
 } from './tool.js';
 export { buildTools, READ_TOOL_NAMES, WRITE_TOOL_NAMES } from './tools.js';
 export * from './types.js';
+export { MegaswarmError as MaestroError } from './types.js';
 export type { VizEntryDetail, VizEntrySummary, VizServer, VizSnapshot } from './viz.js';
 export { exportVizHtml, exportVizWidget, readEventLines, readSnapshot, serveViz } from './viz.js';
 export type { WidgetAgent, WidgetModel } from './viz-widget.js';

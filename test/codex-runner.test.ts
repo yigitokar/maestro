@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CODEX_DISABLED_FEATURES, CODEX_MINIMAL_CONFIG_ARGS, CodexRunner } from '../src/codex-runner.js';
 import { WRITER_INSTRUCTION } from '../src/runner.js';
 import { buildTools } from '../src/tools.js';
-import { DEFAULT_MODEL, MaestroError, type RunRequest, type ToolDef, type Usage } from '../src/types.js';
+import { DEFAULT_MODEL, MegaswarmError, type RunRequest, type ToolDef, type Usage } from '../src/types.js';
 
 const bin = path.join(import.meta.dirname, 'fixtures', 'fake-codex.mjs');
 let cwd: string;
@@ -15,7 +15,7 @@ let recordPath: string;
 const controllers: AbortController[] = [];
 
 beforeEach(async () => {
-  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-codex-test-')));
+  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-codex-test-')));
   recordPath = path.join(cwd, 'calls.jsonl');
   vi.stubEnv('FAKE_CODEX_RECORD', recordPath);
   vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
@@ -499,7 +499,7 @@ describe('CodexRunner: arguments, tools and isolation', () => {
       mcpServer('Odyssey Documentation', 'streamable_http'),
       mcpServer('future', 'carrier_pigeon'),
       mcpServer('already_off', 'stdio', false),
-      mcpServer('maestro_tools'),
+      mcpServer('megaswarm_tools'),
       mcpServer('dotted.name'),
     ]);
     const runner = new CodexRunner({ bin });
@@ -512,9 +512,9 @@ describe('CodexRunner: arguments, tools and isolation', () => {
     // configuration by then, so the key the transport requires is restated with a stand-in.
     expect(configs).toEqual([
       ...FEATURES_OFF,
-      'mcp_servers.supabase.command="maestro-disabled"',
+      'mcp_servers.supabase.command="megaswarm-disabled"',
       'mcp_servers.supabase.enabled=false',
-      'mcp_servers.Odyssey Documentation.url="http://maestro-disabled.invalid"',
+      'mcp_servers.Odyssey Documentation.url="http://megaswarm-disabled.invalid"',
       'mcp_servers.Odyssey Documentation.enabled=false',
       'mcp_servers.future.enabled=false',
     ]);
@@ -529,7 +529,7 @@ describe('CodexRunner: arguments, tools and isolation', () => {
     expect(second.logs).toEqual([]);
   });
 
-  it('leaves the maestro_tools bridge on, after the overrides that switch the user servers off', async () => {
+  it('leaves the megaswarm_tools bridge on, after the overrides that switch the user servers off', async () => {
     mcpList([mcpServer('supabase')]);
     const customTool: ToolDef = {
       name: 'ping',
@@ -541,13 +541,13 @@ describe('CodexRunner: arguments, tools and isolation', () => {
     await new CodexRunner({ bin }).run(makeReq({ tools: [customTool] }).req);
     const configs = configValues(records()[0]!.argv);
     const offIdx = configs.indexOf('mcp_servers.supabase.enabled=false');
-    const bridge = configs.filter((c) => c.startsWith('mcp_servers.maestro_tools.'));
+    const bridge = configs.filter((c) => c.startsWith('mcp_servers.megaswarm_tools.'));
     expect(offIdx).toBeGreaterThanOrEqual(0);
     expect(configs.indexOf(bridge[0]!)).toBeGreaterThan(offIdx);
     expect(bridge.map((c) => c.split('=')[0])).toEqual([
-      'mcp_servers.maestro_tools.command',
-      'mcp_servers.maestro_tools.args',
-      'mcp_servers.maestro_tools.default_tools_approval_mode',
+      'mcp_servers.megaswarm_tools.command',
+      'mcp_servers.megaswarm_tools.args',
+      'mcp_servers.megaswarm_tools.default_tools_approval_mode',
     ]);
   });
 
@@ -638,7 +638,7 @@ describe('CodexRunner: arguments, tools and isolation', () => {
     expect(records()[0]!.stdin).toContain('do the thing');
   });
 
-  it('uses workspace-write without --add-dir and delegates committing to Maestro', async () => {
+  it('uses workspace-write without --add-dir and delegates committing to Megaswarm', async () => {
     const { worktree } = await makeWorktree();
     const { req } = makeReq({
       cwd: worktree,
@@ -656,12 +656,12 @@ describe('CodexRunner: arguments, tools and isolation', () => {
     expect(call.stdin).toContain('work only in the current working directory');
     expect(call.stdin.match(/do not run git commit/gi)).toHaveLength(1);
     expect(call.stdin).toMatch(/read-only/i);
-    expect(call.stdin).toMatch(/Maestro commits/);
+    expect(call.stdin).toMatch(/Megaswarm commits/);
   });
 
   it('rejects write tools without isolation before spawning', async () => {
     const req = makeReq({ tools: buildTools(['shell'], true) }).req;
-    await expect(new CodexRunner({ bin }).run(req)).rejects.toBeInstanceOf(MaestroError);
+    await expect(new CodexRunner({ bin }).run(req)).rejects.toBeInstanceOf(MegaswarmError);
     await expect(new CodexRunner({ bin }).run(req)).rejects.toMatchObject({
       code: 'write_tool_without_isolation',
     });
@@ -715,9 +715,9 @@ describe('CodexRunner: arguments, tools and isolation', () => {
       { tool: 'lookup_database', inputSummary: '{"id":42}', ok: false },
     ]);
     const call = records()[0]!;
-    expect(call.prompt).toContain('maestro_tools');
+    expect(call.prompt).toContain('megaswarm_tools');
     // codex exec refuses every call to a server that is not pre-approved.
-    expect(call.argv).toContain('mcp_servers.maestro_tools.default_tools_approval_mode="approve"');
+    expect(call.argv).toContain('mcp_servers.megaswarm_tools.default_tools_approval_mode="approve"');
     expect(call.mcpTools?.map((t) => t.name)).toEqual(['search_papers', 'lookup_database']);
     expect(call.mcpResults).toMatchObject([
       { content: [{ type: 'text', text: `papers(${cwd}):prompt caching` }] },
@@ -769,7 +769,7 @@ describe('CodexRunner: runner-side commits', () => {
     expect(git(worktree, 'rev-list', '--count', `${base}..HEAD`)).toBe('1');
     expect(git(worktree, 'status', '--porcelain')).toBe('');
     expect(git(worktree, 'log', '-1', '--format=%s')).toBe(
-      `maestro(codex): ${firstLine.trim()}`.slice(0, 72),
+      `megaswarm(codex): ${firstLine.trim()}`.slice(0, 72),
     );
     expect(git(worktree, 'log', '-1', '--format=%an <%ae>')).toBe('Test Writer <writer@example.com>');
     expect(git(worktree, 'show', 'HEAD:written.txt')).toBe('created by fake Codex');

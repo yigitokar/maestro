@@ -1,4 +1,4 @@
-// Time-travel replay (`maestro replay <runId> --from <node>` & MCP `WorkflowReplay`).
+// Time-travel replay (`megaswarm replay <runId> --from <node>` & MCP `WorkflowReplay`).
 // Forks a previous run's upstream `'ok'` journal entries (and their blobs) into a brand-new runId,
 // invalidating the target node and everything at/after it in execution order while leaving the
 // original run directory completely untouched for diffing and audit.

@@ -11,13 +11,13 @@ import vm from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalJSON, hashCall, Journal, makeKey, Occurrences } from '../src/journal.js';
 import type { AgentOpts, Entry, EntryStatus } from '../src/types.js';
-import { MaestroError } from '../src/types.js';
+import { MegaswarmError } from '../src/types.js';
 
 let dir: string;
 const opened: Journal[] = [];
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'maestro-journal-edge-'));
+  dir = await mkdtemp(join(tmpdir(), 'megaswarm-journal-edge-'));
 });
 
 afterEach(async () => {
@@ -324,8 +324,8 @@ describe('append failure modes', () => {
     vi.spyOn(proto, 'sync').mockRejectedValueOnce(new Error('EIO'));
 
     const err = await j.append(row('b:0', 'ok', 2)).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(MaestroError);
-    expect((err as MaestroError).code).toBe('journal_unwritable');
+    expect(err).toBeInstanceOf(MegaswarmError);
+    expect((err as MegaswarmError).code).toBe('journal_unwritable');
     expect(readFileSync(journalFile()).equals(before)).toBe(true);
     expect(j.get('b:0')).toBeUndefined();
     expect(j.entries().map((e) => e.key)).toEqual(['a:0']);
@@ -339,8 +339,8 @@ describe('append failure modes', () => {
     const j = await openJournal();
     rmSync(join(dir, 'blobs'), { recursive: true, force: true });
     const err = await j.append(row('big:0', 'ok', 'x'.repeat(70 * 1024))).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(MaestroError);
-    expect((err as MaestroError).code).toBe('journal_unwritable');
+    expect(err).toBeInstanceOf(MegaswarmError);
+    expect((err as MegaswarmError).code).toBe('journal_unwritable');
     expect(readFileSync(journalFile(), 'utf8')).toBe('');
     expect(j.entries()).toHaveLength(0);
     expect(j.get('big:0')).toBeUndefined();
@@ -349,8 +349,8 @@ describe('append failure modes', () => {
   it('a non-serializable result rejects, writes nothing, and the next append still lands', async () => {
     const j = await openJournal();
     const err = await j.append(row('bi:0', 'ok', { n: 1n })).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(MaestroError);
-    expect((err as MaestroError).code).toBe('journal_unwritable');
+    expect(err).toBeInstanceOf(MegaswarmError);
+    expect((err as MegaswarmError).code).toBe('journal_unwritable');
     expect(readFileSync(journalFile(), 'utf8')).toBe('');
     await j.append(row('ok:0', 'ok', 'fine'));
     expect(storedRows().map((r) => r.key)).toEqual(['ok:0']);
@@ -413,23 +413,23 @@ describe('unwritable journal: open rejects with journal_unwritable so the run do
     writeFileSync(journalFile(), `${JSON.stringify(row('a:0'))}\n`);
     chmodSync(journalFile(), 0o400);
     const err = await Journal.open(dir).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(MaestroError);
-    expect((err as MaestroError).code).toBe('journal_unwritable');
+    expect(err).toBeInstanceOf(MegaswarmError);
+    expect((err as MegaswarmError).code).toBe('journal_unwritable');
   });
 
   it('run dir path is a regular file', async () => {
     const file = join(dir, 'not-a-dir');
     writeFileSync(file, 'x');
     const err = await Journal.open(file).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(MaestroError);
-    expect((err as MaestroError).code).toBe('journal_unwritable');
+    expect(err).toBeInstanceOf(MegaswarmError);
+    expect((err as MegaswarmError).code).toBe('journal_unwritable');
   });
 
   it('journal.jsonl path is a directory', async () => {
     mkdirSync(journalFile());
     const err = await Journal.open(dir).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(MaestroError);
-    expect((err as MaestroError).code).toBe('journal_unwritable');
+    expect(err).toBeInstanceOf(MegaswarmError);
+    expect((err as MegaswarmError).code).toBe('journal_unwritable');
   });
 });
 
@@ -439,7 +439,7 @@ describe('Journal rows are not shared with callers', () => {
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
     const { Journal } = await import('../src/journal.js');
-    const dir = await mkdtemp(join(tmpdir(), 'maestro-journal-copy-'));
+    const dir = await mkdtemp(join(tmpdir(), 'megaswarm-journal-copy-'));
     try {
       const j = await Journal.open(dir);
       const entry = {

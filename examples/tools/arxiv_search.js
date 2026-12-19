@@ -1,5 +1,5 @@
-// Example custom tool: search arXiv papers (public API, no key). Copy this file into .maestro/tools/
-// and an agent gets it with tools: ['arxiv_search', ...]. Tool files run in Maestro's own process,
+// Example custom tool: search arXiv papers (public API, no key). Copy this file into .megaswarm/tools/
+// and an agent gets it with tools: ['arxiv_search', ...]. Tool files run in Megaswarm's own process,
 // outside the script sandbox, so they may use fetch, timers and module state like the request queue below.
 
 const API = 'https://export.arxiv.org/api/query';

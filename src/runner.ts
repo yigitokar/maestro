@@ -81,7 +81,7 @@ function textOf(message: { content: Array<{ type: string }> } | undefined): stri
     .join('');
 }
 
-// Wrap iterator failures only. An exception in the loop body belongs to Maestro or the caller.
+// Wrap iterator failures only. An exception in the loop body belongs to Megaswarm or the caller.
 async function* sdkMessages(runner: AsyncIterable<BetaMessage>) {
   try {
     yield* runner;

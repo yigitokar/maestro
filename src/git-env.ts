@@ -1,4 +1,4 @@
-// Environment for child processes that run git (or may run it) in a directory Maestro chose. A parent
+// Environment for child processes that run git (or may run it) in a directory Megaswarm chose. A parent
 // that is itself a git hook, or an agent runtime, exports GIT_DIR and friends; inherited, they would
 // point the child's git at that other repository instead of its cwd.
 

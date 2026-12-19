@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await mkdtemp(path.join(os.tmpdir(), 'maestro-inspect-'));
+  const d = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-inspect-'));
   dirs.push(d);
   return d;
 }
@@ -368,7 +368,7 @@ return agent('target', { label: 'target' });`;
     expect(report.stats).toMatchObject({ inputTokens: 100, outputTokens: 100, promptCacheRatio: 0.5 });
   });
 
-  it('supports CLI `maestro inspect --compact`, `--json`, label selector, and `maestro show --compact`', async () => {
+  it('supports CLI `megaswarm inspect --compact`, `--json`, label selector, and `megaswarm show --compact`', async () => {
     const cwd = await tmp();
     const runner = new FakeRunner((req) =>
       req.prompt === 'bad'

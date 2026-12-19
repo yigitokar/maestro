@@ -49,11 +49,11 @@ const rules = [
 
 async function setup(dryRun) {
   if (!dryRun) return { cwd: process.cwd() };
-  const cwd = await mkdtemp(path.join(os.tmpdir(), 'maestro-fanout-repo-'));
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-fanout-repo-'));
   git(cwd, 'init', '-q', '-b', 'main');
   git(cwd, 'config', 'user.email', 'dry-run@example.invalid');
-  git(cwd, 'config', 'user.name', 'maestro dry run');
-  await writeFile(path.join(cwd, '.gitignore'), '.maestro/\nnode_modules/\n');
+  git(cwd, 'config', 'user.name', 'megaswarm dry run');
+  await writeFile(path.join(cwd, '.gitignore'), '.megaswarm/\nnode_modules/\n');
   await writeFile(path.join(cwd, 'README.md'), '# demo\n');
   execFileSync('mkdir', ['-p', path.join(cwd, 'notes')]);
   await writeFile(path.join(cwd, 'notes', '.keep'), '');

@@ -62,7 +62,7 @@ function verdict(req: RunRequest, none = false) {
 
 describe('verify workflow', () => {
   it('asks one agent per candidate with the claims and returns verdicts by id', async () => {
-    const cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-verify-')));
+    const cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-verify-')));
     dirs.push(cwd);
     const runner = new FakeRunner([
       { match: 'PR #3', respond: { result: null, status: 'null', error: 'api error' } },

@@ -8,7 +8,7 @@ import { FakeRunner } from '../src/testing/fake-runner.js';
 import {
   handleWorkflowToolCall,
   liveWorkflowAgents,
-  maestroToolDefinition,
+  megaswarmToolDefinition,
   sendWorkflowAgentMessage,
   skipWorkflowAgent,
   stopWorkflowRun,
@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await mkdtemp(path.join(os.tmpdir(), 'maestro-tool-'));
+  const d = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-tool-'));
   dirs.push(d);
   return d;
 }
@@ -78,9 +78,9 @@ function assertStrict(schema: any, at = '$'): void {
   }
 }
 
-describe('maestroToolDefinition', () => {
+describe('megaswarmToolDefinition', () => {
   it('is a strict Workflow tool whose schema satisfies the strict rules', () => {
-    const def = maestroToolDefinition() as any;
+    const def = megaswarmToolDefinition() as any;
     expect(def.name).toBe('Workflow');
     expect(def.strict).toBe(true);
     expect(def.input_schema.type).toBe('object');
@@ -141,7 +141,7 @@ describe('handleWorkflowToolCall', () => {
     }
   });
 
-  it('resolves a registered name from .maestro/workflows/<name>.js and a scriptPath relative to cwd', async () => {
+  it('resolves a registered name from .megaswarm/workflows/<name>.js and a scriptPath relative to cwd', async () => {
     const dir = await tmp();
     await mkdir(path.join(dir, 'state', 'workflows'), { recursive: true });
     await writeFile(path.join(dir, 'state', 'workflows', 'greet.js'), SCRIPT);

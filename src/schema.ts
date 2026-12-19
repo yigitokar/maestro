@@ -5,7 +5,7 @@
 // Schemas usually come from the vm context (another realm): never use instanceof here.
 
 import type { JSONSchema } from './types.js';
-import { MaestroError } from './types.js';
+import { MegaswarmError } from './types.js';
 
 const JSON_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array', 'null']);
 
@@ -16,11 +16,11 @@ function isObject(v: unknown): v is Obj {
 }
 
 function invalid(path: string, why: string): never {
-  throw new MaestroError(`schema_invalid: ${path}: ${why}`, 'schema_invalid');
+  throw new MegaswarmError(`schema_invalid: ${path}: ${why}`, 'schema_invalid');
 }
 
 /**
- * Throws MaestroError('schema_invalid') unless the root has `type: 'object'`, every `required` is a
+ * Throws MegaswarmError('schema_invalid') unless the root has `type: 'object'`, every `required` is a
  * subset of its `properties` keys, and the same holds for every nested schema reachable through
  * properties / items / anyOf / oneOf / allOf. Only those two cases make a schema unsatisfiable (spec
  * Level 1 null/throw table): an object without `properties` is read as `properties: {}`, so

@@ -9,7 +9,7 @@ import {
   type EntryStatus,
   type JSONSchema,
   LIMITS,
-  MaestroError,
+  MegaswarmError,
   type RunRequest,
   type RunResult,
   type ToolDef,
@@ -32,7 +32,7 @@ export const COMMIT_REMINDER_MESSAGE =
   'uncommitted changes are not handed off.';
 
 /** Synthetic strict tool used by `structuredMode: 'submit-tool'` so the transcript cache stays intact. */
-export const SUBMIT_RESULT_TOOL_NAME = '__maestro_submit_result';
+export const SUBMIT_RESULT_TOOL_NAME = '__megaswarm_submit_result';
 
 export const SUBMIT_SYSTEM_INSTRUCTION = `When you have your final answer, call \`${SUBMIT_RESULT_TOOL_NAME}\` with an input matching its schema.`;
 export const SUBMIT_REMINDER_MESSAGE = `Call \`${SUBMIT_RESULT_TOOL_NAME}\` now with your final structured findings.`;
@@ -40,7 +40,7 @@ export const SUBMIT_REMINDER_MESSAGE = `Call \`${SUBMIT_RESULT_TOOL_NAME}\` now 
 /**
  * How an SDK runner obtains a schema-validated result:
  * - `'two-stage'` (default): a tool loop followed by a tool-free formatting request.
- * - `'submit-tool'`: adds a strict `__maestro_submit_result` tool in Stage 1 so every turn shares the same
+ * - `'submit-tool'`: adds a strict `__megaswarm_submit_result` tool in Stage 1 so every turn shares the same
  *   tools and system instructions, preserving the prompt cache.
  * - `'single-stage'`: requests structured output directly on Stage 1 turns, falling back to one Stage 2
  *   retry only if client-side validation fails.
@@ -290,7 +290,7 @@ export async function runSdkAgent(
 ): Promise<RunResult> {
   const writers = req.tools.filter((t) => t.write).map((t) => t.name);
   if (writers.length && !req.isolated) {
-    throw new MaestroError(
+    throw new MegaswarmError(
       `write tools (${writers.join(', ')}) require isolation: 'worktree'`,
       'write_tool_without_isolation',
     );

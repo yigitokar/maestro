@@ -1,4 +1,4 @@
-// Compact, agent-friendly failure inspection (`maestro inspect --compact` & MCP `WorkflowInspect`).
+// Compact, agent-friendly failure inspection (`megaswarm inspect --compact` & MCP `WorkflowInspect`).
 // Reads <runDir>/{journal.jsonl, events.jsonl, args.json, run.json, calls.json, outcome.json} and distills a
 // bounded diagnostic report containing only failed/selected steps, their input/output previews, and
 // relevant upstream state needed to identify the root cause without bloating an agent's context window.
@@ -395,7 +395,7 @@ export async function inspectRun(
             : 'failed'
           : 'running';
 
-  // Aggregate usage spent in this run across attempts (matching `maestro runs`).
+  // Aggregate usage spent in this run across attempts (matching `megaswarm runs`).
   const totalUsage: Usage = { input_tokens: 0, output_tokens: 0 };
   for (const r of rawRows) {
     if (r.cachedFrom === undefined) addUsage(totalUsage, r.usage);
@@ -839,7 +839,7 @@ export function formatInspectMarkdown(report: InspectReport): string {
     const mode = (report.dryRun ?? report.runner === 'FakeRunner') ? ' --dry-run' : '';
     lines.push(
       '',
-      `> Replay from first failure: \`maestro replay ${report.runId} --from ${selector}${mode}\``,
+      `> Replay from first failure: \`megaswarm replay ${report.runId} --from ${selector}${mode}\``,
     );
   }
 

@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { access, constants, type FileHandle, mkdir, open, readFile, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentOpts, Entry, Trace } from './types.js';
-import { LIMITS, MaestroError } from './types.js';
+import { LIMITS, MegaswarmError } from './types.js';
 
 /** Deterministic JSON: object keys sorted recursively, otherwise JSON.stringify semantics. */
 export function canonicalJSON(value: unknown): string {
@@ -120,7 +120,7 @@ export function blobFileName(
 }
 
 /**
- * Resolves a blob path on disk, falling back to the other OS's filename convention so a `.maestro`
+ * Resolves a blob path on disk, falling back to the other OS's filename convention so a `.megaswarm`
  * directory copied between POSIX and Windows remains readable without migration.
  */
 export function resolveBlobFile(
@@ -219,7 +219,7 @@ export class Journal {
       return new Journal(path, blobDir, fh, rows, goodBytes, log);
     } catch (err) {
       // spec 3.1: if the journal cannot be written the run must not start.
-      throw new MaestroError(`journal unwritable at ${path}: ${describe(err)}`, 'journal_unwritable');
+      throw new MegaswarmError(`journal unwritable at ${path}: ${describe(err)}`, 'journal_unwritable');
     }
   }
 
@@ -263,7 +263,7 @@ export class Journal {
 
   private async write(entry: Entry): Promise<void> {
     const fh = this.fh;
-    if (!fh) throw new MaestroError(`journal ${this.path} is closed`, 'journal_unwritable');
+    if (!fh) throw new MegaswarmError(`journal ${this.path} is closed`, 'journal_unwritable');
 
     let row: Entry = entry;
     let buf: Buffer;
@@ -297,7 +297,10 @@ export class Journal {
     } catch (err) {
       // Roll back a partial line so the next append starts on a clean line boundary.
       await fh.truncate(this.size).catch(() => {});
-      throw new MaestroError(`journal append failed at ${this.path}: ${describe(err)}`, 'journal_unwritable');
+      throw new MegaswarmError(
+        `journal append failed at ${this.path}: ${describe(err)}`,
+        'journal_unwritable',
+      );
     }
     this.size += buf.length;
     this.rows.push(row);
@@ -317,7 +320,7 @@ function traceBlobPath(blobDir: string, key: string): string {
   return join(blobDir, blobFileName(key, '.trace.json'));
 }
 
-/** Read-only view of a run's journal (for `maestro show`): rows of the good prefix, nothing truncated. */
+/** Read-only view of a run's journal (for `megaswarm show`): rows of the good prefix, nothing truncated. */
 export async function readEntries(runDir: string): Promise<Entry[]> {
   const data = await readFile(join(runDir, 'journal.jsonl'));
   return scan(data).rows;

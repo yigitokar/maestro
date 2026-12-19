@@ -1,4 +1,4 @@
-// CLI (bin "maestro") tested in-process through main(argv, io): dry runs, resume, gc, mcp, usage errors.
+// CLI (bin "megaswarm") tested in-process through main(argv, io): dry runs, resume, gc, mcp, usage errors.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-cli-')));
+  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-cli-')));
   dirs.push(d);
   return d;
 }
@@ -52,7 +52,29 @@ const r = await agent('summarize ' + args.topic, { label: 'sum', schema: { type:
 log('got ' + r.title);
 return { topic: args.topic, r };`;
 
-describe('maestro run', () => {
+describe('megaswarm run', () => {
+  it('reuses legacy state until a new directory exists and honors explicit paths from the shell', async () => {
+    const dir = await tmp();
+    const cwd = path.join(dir, 'project');
+    await mkdir(path.join(cwd, '.maestro'), { recursive: true });
+    await writeFile(path.join(dir, 'demo.js'), SCRIPT);
+    const flags = ['--cwd', 'project'];
+    const first = await cli(['run', 'demo.js', '--dry-run', '--args', '{"topic":"x"}', ...flags], dir);
+    expect(first.code, first.stderr).toBe(0);
+    const id = /megaswarm: run (\S+)/.exec(first.stderr)![1]!;
+    expect(first.stderr).toContain(path.join(cwd, '.maestro', 'runs', id));
+    expect((await cli(['runs', ...flags], dir)).stdout).toContain(id);
+    expect((await cli(['show', id, ...flags], dir)).stdout).toContain('outcome: ok');
+    const resumed = await cli(['run', '--resume', id, '--dry-run', ...flags], dir);
+    expect(resumed.stderr).toContain('↺ sum');
+    expect(existsSync(path.join(cwd, '.megaswarm'))).toBe(false);
+
+    await mkdir(path.join(cwd, '.megaswarm'));
+    expect((await cli(['runs', ...flags], dir)).stdout).not.toContain(id);
+    const legacy = await cli(['runs', ...flags, '--state-dir', 'project/.maestro'], dir);
+    expect(legacy.stdout).toContain(id);
+  });
+
   it('--dry-run --args prints the JSON result on stdout and progress on stderr', async () => {
     const dir = await tmp();
     await writeFile(path.join(dir, 'demo.js'), SCRIPT);
@@ -87,7 +109,7 @@ describe('maestro run', () => {
     expect(res.code).toBe(0);
     expect(JSON.parse(res.stdout).topic).toBe('from-file');
     expect(res.stderr).toContain('budget: total 50000, overrun ceiling');
-    expect(res.stderr).toContain(path.join(work, '.maestro', 'runs'));
+    expect(res.stderr).toContain(path.join(work, '.megaswarm', 'runs'));
   });
 
   it('--tools-dir gives the agents the custom tools of that directory', async () => {
@@ -123,7 +145,7 @@ return await agent('look it up', { label: 'look', tools: ['echo'] });`,
     expect(res.code).toBe(1);
     expect(res.stdout).toBe('');
     expect(res.stderr).toMatch(/failed: boom/);
-    expect(res.stderr).toMatch(/maestro run --resume \S+ --dry-run\n/);
+    expect(res.stderr).toMatch(/megaswarm run --resume \S+ --dry-run\n/);
   });
 
   it('keeps the runner, limits and quoted paths in the resume hint without echoing args', async () => {
@@ -159,9 +181,9 @@ throw new Error('boom');`,
     );
     expect(res.code).toBe(1);
     expect(res.stderr).toContain('failed: boom');
-    const id = /maestro: run (\S+)/.exec(res.stderr)![1];
+    const id = /megaswarm: run (\S+)/.exec(res.stderr)![1];
     expect(res.stderr.split('resume with: ')[1]?.trim()).toBe(
-      `maestro run --resume ${id} --runner codex --model gpt-test --structured-mode single-stage ` +
+      `megaswarm run --resume ${id} --runner codex --model gpt-test --structured-mode single-stage ` +
         `--budget 50k --concurrency 2 --cwd 'my repo' --state-dir 'user'\\''s state' --tools-dir '$HOME/tools'`,
     );
     expect(res.stderr).not.toContain('private-value');
@@ -171,14 +193,14 @@ throw new Error('boom');`,
     const dir = await tmp();
     await writeFile(path.join(dir, 'demo.js'), SCRIPT);
     const source = await cli(['run', 'demo.js', '--dry-run', '--args', '{"topic":"x"}'], dir);
-    const sourceId = /maestro: run (\S+)/.exec(source.stderr)![1]!;
+    const sourceId = /megaswarm: run (\S+)/.exec(source.stderr)![1]!;
     const failed = await cli(['replay', sourceId, '--from', 'sum', '--dry-run', '--budget', '1'], dir);
     expect(failed.code).toBe(1);
     expect(failed.stderr).toContain('budget exceeded');
-    const replayId = /maestro: replay (\S+)/.exec(failed.stderr)![1];
+    const replayId = /megaswarm: replay (\S+)/.exec(failed.stderr)![1];
     expect(replayId).not.toBe(sourceId);
     expect(failed.stderr.split('resume with: ')[1]?.trim()).toBe(
-      `maestro run --resume ${replayId} --dry-run --budget 1`,
+      `megaswarm run --resume ${replayId} --dry-run --budget 1`,
     );
   });
 
@@ -213,7 +235,7 @@ throw new Error('boom');`,
   });
 });
 
-describe('maestro gc', () => {
+describe('megaswarm gc', () => {
   it('lists dirty worktrees and wf/* branches; deletes only with --delete', async () => {
     const repo = await tmp();
     git(repo, 'init', '-q', '-b', 'main');
@@ -225,7 +247,7 @@ describe('maestro gc', () => {
     git(repo, 'commit', '-q', '-m', 'init');
     git(repo, 'branch', 'wf/r1/merged');
     git(repo, 'branch', 'wf/r1/open');
-    const wt = path.join(repo, '.maestro', 'worktrees', 'r1', 'open');
+    const wt = path.join(repo, '.megaswarm', 'worktrees', 'r1', 'open');
     git(repo, 'worktree', 'add', '-q', wt, 'wf/r1/open');
     await writeFile(path.join(wt, 'b.txt'), 'b\n');
     git(wt, 'add', '-A');
@@ -257,7 +279,7 @@ describe('maestro gc', () => {
   });
 });
 
-/** `maestro mcp` in-process: stdin/stdout are pipes a real MCP client talks over. */
+/** `megaswarm mcp` in-process: stdin/stdout are pipes a real MCP client talks over. */
 function mcpCli(argv: string[], cwd: string, env: Record<string, string | undefined> = {}) {
   const toServer = new PassThrough();
   const toClient = new PassThrough();
@@ -272,7 +294,7 @@ function mcpCli(argv: string[], cwd: string, env: Record<string, string | undefi
   return { code, toServer, toClient, stderr: () => stderr };
 }
 
-describe('maestro mcp', () => {
+describe('megaswarm mcp', () => {
   it('serves the Workflow tools over stdin/stdout and exits 0 when stdin ends', async () => {
     const dir = await tmp();
     const m = mcpCli(['--dry-run', '--budget', '50k', '--concurrency', '2'], dir);
@@ -304,8 +326,8 @@ describe('maestro mcp', () => {
       await new Promise((r) => setTimeout(r, 10));
     }
     expect(last).toMatchObject({ status: 'done', result: { topic: 'mcp' } });
-    // Runs land under --cwd's .maestro; the dry run never needs a key, so nothing is warned.
-    expect(readFileSync(path.join(dir, '.maestro', 'runs', runId, 'script.js'), 'utf8')).toBe(SCRIPT);
+    // Runs land under --cwd's .megaswarm; the dry run never needs a key, so nothing is warned.
+    expect(readFileSync(path.join(dir, '.megaswarm', 'runs', runId, 'script.js'), 'utf8')).toBe(SCRIPT);
     expect(m.stderr()).toBe('');
 
     // The client disconnecting (stdin EOF) ends the command: the bin's top-level await settles.
@@ -355,7 +377,7 @@ describe('maestro mcp', () => {
   });
 });
 
-describe('maestro (no command / unknown command / help)', () => {
+describe('megaswarm (no command / unknown command / help)', () => {
   it('show refuses a runId that is a path, like viz does', async () => {
     const dir = await tmp();
     const r = await cli(['show', '../../etc'], dir);
@@ -375,7 +397,7 @@ describe('maestro (no command / unknown command / help)', () => {
     const help = await cli(['--help'], dir);
     expect(help.stdout).toMatch(/unique label.*unique key prefix/);
     expect(help.code).toBe(0);
-    expect(help.stdout).toContain('maestro run <script.js>');
+    expect(help.stdout).toContain('megaswarm run <script.js>');
   });
 
   it('the bin entry starts with a node shebang', () => {

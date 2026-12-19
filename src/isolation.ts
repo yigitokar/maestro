@@ -7,7 +7,8 @@ import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { childGitEnv } from './git-env.js';
-import { type Entry, MaestroError } from './types.js';
+import { LEGACY_STATE_DIR, resolveStateDir, STATE_DIR } from './state-dir.js';
+import { type Entry, MegaswarmError } from './types.js';
 
 // ---------------------------------------------------------------------------------------------
 // git helper
@@ -224,7 +225,7 @@ export interface CloseResult {
 export interface IsolationOptions {
   repoDir: string;
   runId: string;
-  /** default <repo toplevel>/.maestro/worktrees/<runId> */
+  /** default <repo toplevel>/.megaswarm/worktrees/<runId> */
   worktreeRoot?: string;
   log?: (m: string) => void;
   /** default false */
@@ -264,13 +265,13 @@ export class Isolation {
       const info = await repoInfo(this.opts.repoDir);
       const root = this.opts.worktreeRoot
         ? await realpathOrSelf(path.resolve(this.opts.worktreeRoot))
-        : path.join(info.toplevel, '.maestro', 'worktrees', this.opts.runId);
+        : path.join(resolveStateDir(info.toplevel), 'worktrees', this.opts.runId);
       await fs.mkdir(root, { recursive: true });
       const realRoot = await fs.realpath(root);
       // Keep nested worktrees out of the main checkout's status / `git add -A`.
       if (isUnder(realRoot, info.toplevel)) {
         const rel = path.relative(info.toplevel, realRoot).split(path.sep);
-        const first = rel[0] === '.maestro' ? '.maestro' : rel.join('/');
+        const first = rel[0] === STATE_DIR || rel[0] === LEGACY_STATE_DIR ? rel[0] : rel.join('/');
         await withRepoLock(info.commonDir, () => ensureExclude(info.toplevel, `/${first}/`));
       }
       return { ...info, root: realRoot };
@@ -309,7 +310,7 @@ export class Isolation {
   private claimBranch(key: string, branch: string): { branch: string; claimed: boolean } {
     const owner = this.claims.get(claimKey(branch));
     if (owner !== undefined && owner.key !== key) {
-      throw new MaestroError(
+      throw new MegaswarmError(
         `writer branch ${branch} collides with ${owner.branch} claimed by ${owner.key}; give writers distinct labels`,
         'duplicate_writer_branch',
       );
@@ -334,7 +335,7 @@ export class Isolation {
           await this.freeBranch(ctx, worktrees, branch);
           if (tip && tip !== baseSha && (spec.preserveTip || this.staleBranches.has(claimKey(branch)))) {
             // The branch could contain manual commits. Keep its tip reachable before -B resets it.
-            const saved = `refs/maestro/saved/${branch}/${tip}`;
+            const saved = `refs/megaswarm/saved/${branch}/${tip}`;
             await git(ctx.toplevel, ['update-ref', saved, tip]);
             this.log(`saved previous tip of ${branch} at ${saved} before reset`);
           }
@@ -389,7 +390,14 @@ export class Isolation {
         const head =
           wt.head && !/^0+$/.test(wt.head) ? wt.head : (await git(real, ['rev-parse', 'HEAD'])).trim();
         // Per-worktree HEAD (cwd = that worktree); unlike `checkout --detach` this works with an unmerged index.
-        await git(real, ['update-ref', '--no-deref', '-m', 'maestro: free branch for re-run', 'HEAD', head]);
+        await git(real, [
+          'update-ref',
+          '--no-deref',
+          '-m',
+          'megaswarm: free branch for re-run',
+          'HEAD',
+          head,
+        ]);
       }
       this.log(`detached previous attempt worktree ${real} to reuse ${branch}`);
     }
@@ -432,7 +440,7 @@ async function existingBranchTip(ctx: Ctx, branch: string): Promise<string | und
     const [r, sha] = line.split(' ');
     if (r === want) tip = sha;
     else if (r && claimKey(r) === claimKey(want)) {
-      throw new MaestroError(
+      throw new MegaswarmError(
         `writer branch ${branch} collides with existing ${r.slice('refs/heads/'.length)} (refs differ only in case)`,
         'duplicate_writer_branch',
       );
@@ -588,7 +596,7 @@ class Lease implements WorktreeLease {
 
 export interface GcOptions {
   repoDir: string;
-  /** default <toplevel>/.maestro/worktrees */
+  /** default <toplevel>/.megaswarm/worktrees */
   worktreeRoot?: string;
   /** Remove clean leftover worktrees and merged wf/* branches. */
   delete?: boolean;
@@ -631,7 +639,7 @@ export async function gc(opts: GcOptions): Promise<GcResult> {
   const info = await repoInfo(opts.repoDir);
   const root = opts.worktreeRoot
     ? await realpathOrSelf(path.resolve(opts.worktreeRoot))
-    : path.join(info.toplevel, '.maestro', 'worktrees');
+    : path.join(resolveStateDir(info.toplevel), 'worktrees');
 
   const dirtyWorktrees: GcResult['dirtyWorktrees'] = [];
   const ours: string[] = [];

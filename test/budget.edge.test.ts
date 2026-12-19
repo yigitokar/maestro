@@ -5,7 +5,7 @@
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { Budget, type BudgetLease, type BudgetTick, parseBudgetDirective } from '../src/budget.js';
-import { MaestroError } from '../src/types.js';
+import { MegaswarmError } from '../src/types.js';
 
 function expectBudgetExceeded(fn: () => unknown): void {
   let caught: unknown;
@@ -14,14 +14,14 @@ function expectBudgetExceeded(fn: () => unknown): void {
   } catch (e) {
     caught = e;
   }
-  expect(caught).toBeInstanceOf(MaestroError);
-  expect((caught as MaestroError).code).toBe('budget_exceeded');
+  expect(caught).toBeInstanceOf(MegaswarmError);
+  expect((caught as MegaswarmError).code).toBe('budget_exceeded');
 }
 
 function expectAbortedByBudget(lease: BudgetLease): void {
   expect(lease.signal.aborted).toBe(true);
-  expect(lease.signal.reason).toBeInstanceOf(MaestroError);
-  expect((lease.signal.reason as MaestroError).code).toBe('budget_exceeded');
+  expect(lease.signal.reason).toBeInstanceOf(MegaswarmError);
+  expect((lease.signal.reason as MegaswarmError).code).toBe('budget_exceeded');
 }
 
 describe('entry reservation boundaries (flow step 3)', () => {
@@ -89,7 +89,7 @@ describe('entry reservation boundaries (flow step 3)', () => {
       try {
         leases.push(b.enter());
       } catch (e) {
-        expect((e as MaestroError).code).toBe('budget_exceeded');
+        expect((e as MegaswarmError).code).toBe('budget_exceeded');
         refused++;
       }
     }
@@ -113,8 +113,8 @@ describe('entry reservation boundaries (flow step 3)', () => {
       try {
         lease = b.enter();
       } catch (e) {
-        expect(e).toBeInstanceOf(MaestroError);
-        expect((e as MaestroError).code).toBe('budget_exceeded');
+        expect(e).toBeInstanceOf(MegaswarmError);
+        expect((e as MegaswarmError).code).toBe('budget_exceeded');
         refused++;
         continue;
       }
@@ -198,7 +198,7 @@ describe('per-turn abort and re-entrancy (flow step 6)', () => {
         b.enter();
         code = 'admitted';
       } catch (e) {
-        code = e instanceof MaestroError ? e.code : `foreign:${String(e)}`;
+        code = e instanceof MegaswarmError ? e.code : `foreign:${String(e)}`;
       }
     });
     l.report(2_000);

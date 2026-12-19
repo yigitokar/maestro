@@ -1,8 +1,8 @@
-# Maestro documentation
+# Megaswarm documentation
 
-The guides are in [maestro/](maestro/) and are published at [docs.careresearch.ai/maestro](https://docs.careresearch.ai/maestro) with Mintlify. The site's settings and Maestro's navigation are in `docs.base.json`; `docs.json` is generated from it (see below). Links between the guides are site paths, so follow them on the site.
+The guides are in [megaswarm/](megaswarm/) and are published at [docs.careresearch.ai/megaswarm](https://docs.careresearch.ai/megaswarm) with Mintlify. The site's settings and Megaswarm's navigation are in `docs.base.json`; `docs.json` is generated from it (see below). Links between the guides are site paths, so follow them on the site.
 
-Maestro runs multi-agent workflows. You write a short JavaScript script that says which agents run, in what order, and what happens to their answers. Maestro executes the script with a plain runtime: each `agent()` call starts a model with a clean context, and the script combines, votes on and passes on the results.
+Megaswarm runs multi-agent workflows. You write a short JavaScript script that says which agents run, in what order, and what happens to their answers. Megaswarm executes the script with a plain runtime: each `agent()` call starts a model with a clean context, and the script combines, votes on and passes on the results.
 
 The control flow is code, so it is the same on every run. The reasoning is in the agents.
 
@@ -10,15 +10,15 @@ The control flow is code, so it is the same on every run. The reasoning is in th
 
 | Guide | What it covers |
 |---|---|
-| [Quickstart](maestro/quickstart.md) | The shortest path: connect Maestro to Claude Code and ask for a workflow |
-| [Getting started](maestro/getting-started.md) | Install, write a first workflow, run it, resume it |
-| [Writing workflows](maestro/workflows.md) | The script API: `agent`, `parallel`, `pipeline`, `phase`, `log`, `args`, `budget`, `workflow` |
-| [Agents and tools](maestro/agents-and-tools.md) | Agent options, the built-in tools, agents that write code, your own tools |
-| [Runners](maestro/runners.md) | Running agents on Claude, on Codex, or both in one run |
-| [Runs, resume and budget](maestro/runs.md) | What a run leaves on disk, how resume works, budgets, watching a run |
-| [Command line](maestro/cli.md) | Every `maestro` command and flag |
-| [Claude Code](maestro/claude-code.md) | Using Maestro from Claude Code through its MCP server |
-| [Library](maestro/library.md) | Calling Maestro from your own Node program or agent harness |
+| [Quickstart](megaswarm/quickstart.md) | The shortest path: connect Megaswarm to Claude Code and ask for a workflow |
+| [Getting started](megaswarm/getting-started.md) | Install, write a first workflow, run it, resume it |
+| [Writing workflows](megaswarm/workflows.md) | The script API: `agent`, `parallel`, `pipeline`, `phase`, `log`, `args`, `budget`, `workflow` |
+| [Agents and tools](megaswarm/agents-and-tools.md) | Agent options, the built-in tools, agents that write code, your own tools |
+| [Runners](megaswarm/runners.md) | Running agents on Claude, on Codex, or both in one run |
+| [Runs, resume and budget](megaswarm/runs.md) | What a run leaves on disk, how resume works, budgets, watching a run |
+| [Command line](megaswarm/cli.md) | Every `megaswarm` command and flag |
+| [Claude Code](megaswarm/claude-code.md) | Using Megaswarm from Claude Code through its MCP server |
+| [Library](megaswarm/library.md) | Calling Megaswarm from your own Node program or agent harness |
 
 ## Latent and BVAR
 

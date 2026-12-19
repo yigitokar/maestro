@@ -10,11 +10,11 @@ icon: "wrench"
 
 | Option | Meaning |
 |---|---|
-| `label` | The agent's name in the progress view, in `maestro show` and in branch names. |
+| `label` | The agent's name in the progress view, in `megaswarm show` and in branch names. |
 | `phase` | The phase this agent belongs to. Use it in parallel code instead of `phase()`. |
 | `schema` | A JSON Schema. The agent's answer is returned as an object validated against it. |
 | `model` | The model for this agent. Default: the run's model. |
-| `pdfs` | Base64-encoded PDF documents for a Gemini node, in order. See [PDF documents](/maestro/runners#pdf-documents). |
+| `pdfs` | Base64-encoded PDF documents for a Gemini node, in order. See [PDF documents](/megaswarm/runners#pdf-documents). |
 | `effort` | `'low'`, `'medium'`, `'high'`, `'xhigh'` or `'max'`. |
 | `tools` | The names of the tools this agent may use. Default: the four read-only tools. |
 | `board` | A [shared message board](#shared-message-boards) name. Only agents that opt in receive the board tools. |
@@ -40,14 +40,14 @@ return await parallel([
 ])
 ```
 
-Maestro adds two tools to each participant, even with `tools: []`. Omit their names from `tools`. They work in separate worktrees and with read-only agents.
+Megaswarm adds two tools to each participant, even with `tools: []`. Omit their names from `tools`. They work in separate worktrees and with read-only agents.
 
 | Agent tool | Behavior |
 |---|---|
 | `board_post({ text })` | Appends a finding visible to all participants and returns its board-local `id`. The host assigns the sender. Each agent can post 16 times, each post can have 1,000 characters and each board holds 256 posts. |
 | `board_read({})` | Returns `{ posts, hasMore }` with up to eight unread posts from other agents in posting order. Each post has `id`, `agentId`, optional `label` and `text`. Read again if `hasMore` is true. Each reader has its own position. |
 
-Posts are immediately available, including to agents that start later. Maestro can issue one short hint per unread batch, up to eight per agent. Reading the batch first clears the pending hint. The eighth hint announces the limit. Subsequent reads still work and include `noticeLimitReached: true`.
+Posts are immediately available, including to agents that start later. Megaswarm can issue one short hint per unread batch, up to eight per agent. Reading the batch first clears the pending hint. The eighth hint announces the limit. Subsequent reads still work and include `noticeLimitReached: true`.
 
 SDK runners add hints only to scheduled tool steps. They leave hints pending while continuing a response cut short by the token limit, reminding the agent to submit a result or formatting JSON. A hint cannot reopen a completed answer or invalidate a submission. Human messages keep their usual steering behavior and separate quota.
 
@@ -55,7 +55,7 @@ Codex app-server can include a hint at turn start or use `turn/steer` during an 
 
 Use the board for asynchronous findings. A CLI reviewer can share a flag default while a documentation reviewer checks the same option. Either reviewer might finish before the other posts. Pass required inputs through the workflow script and leave independent judges off the board. Avoid polling or waiting for replies, especially when agents share a limited number of slots.
 
-Peer text arrives as tool output. Verify it before acting. All members can see posts, including across model providers, and Maestro records the text in `events.jsonl`. Keep credentials out. The [Board tab](/maestro/runs#the-timeline) shows the sender and which agents retrieved each post. Each [resume or replay](/maestro/runs#resume) starts fresh and reruns board participants.
+Peer text arrives as tool output. Verify it before acting. All members can see posts, including across model providers, and Megaswarm records the text in `events.jsonl`. Keep credentials out. The [Board tab](/megaswarm/runs#the-timeline) shows the sender and which agents retrieved each post. Each [resume or replay](/megaswarm/runs#resume) starts fresh and reruns board participants.
 
 ## The built-in tools
 
@@ -93,9 +93,9 @@ const result = await agent('Add input validation to src/cli.ts and commit it.', 
 })
 ```
 
-What Maestro does for an isolated agent:
+What Megaswarm does for an isolated agent:
 
-1. Creates a git worktree under `.maestro/worktrees/` on a new branch `wf/<runId>/<label>`.
+1. Creates a git worktree under `.megaswarm/worktrees/` on a new branch `wf/<runId>/<label>`.
 2. Runs the agent there. It cannot touch your checkout.
 3. When the agent finishes, checks in git that the branch exists, the worktree is clean and there is at least one new commit.
 4. Adds `branchName` to the agent's result, so your script can hand the branch to a coordinator.
@@ -106,14 +106,14 @@ An agent that ends with uncommitted changes gets one reminder to commit. If it s
 
 Two agents cannot write to the same branch: give writers different labels.
 
-`maestro gc` lists leftover worktrees and `wf/*` branches. See [Command line](/maestro/cli).
+`megaswarm gc` lists leftover worktrees and `wf/*` branches. See [Command line](/megaswarm/cli).
 
 ## Your own tools
 
 To give agents something the built-ins do not cover, such as a paper search, a database or an internal API, define a tool in a file outside the script. The script only names it.
 
 ```js
-// .maestro/tools/arxiv_search.js
+// .megaswarm/tools/arxiv_search.js
 export default {
   name: 'arxiv_search',
   description: 'Search arXiv papers by keyword. Returns titles, authors and abstracts.',
@@ -138,15 +138,15 @@ const papers = await agent('Find papers on double machine learning.', { tools: [
 
 Rules:
 
-- Tools are loaded from `.maestro/tools/`, or from the directory given with `--tools-dir`. Each `*.js` or `*.mjs` file default-exports one tool or an array of tools. Files whose names start with `_` or `.` are helpers and are not loaded as tools.
+- Tools are loaded from `.megaswarm/tools/`, or from the directory given with `--tools-dir`. Each `*.js` or `*.mjs` file default-exports one tool or an array of tools. Files whose names start with `_` or `.` are helpers and are not loaded as tools.
 - Definitions are checked before the run starts. A bad one stops the run from starting. The name must not clash with a built-in or another tool, `write` must be stated, and the input schema must be strict: every object has `additionalProperties: false` and lists every property in `required`. Make an optional field nullable instead of leaving it out.
 - A tool with `write: true` is a write tool and needs `isolation: 'worktree'`.
 - `run` returns a string. Throwing reports an error to the agent.
 
-A working example is in `examples/tools/arxiv_search.js`. It needs no API key; copy it into `.maestro/tools/` to use it.
+A working example is in `examples/tools/arxiv_search.js`. It needs no API key; copy it into `.megaswarm/tools/` to use it.
 
 ### What to know before adding tools
 
-- Tool code runs in Maestro's own process, not in the script's restricted context. It can reach the network. Giving a read-only agent a tool that reaches the network means the agent can send out what it reads.
-- Files in `.maestro/tools/` are executable code, like the scripts in a `package.json`. Maestro loads them when a run starts, and the MCP server loads them whenever it lists its tools. Run Maestro only in repositories you trust.
+- Tool code runs in Megaswarm's own process, not in the script's restricted context. It can reach the network. Giving a read-only agent a tool that reaches the network means the agent can send out what it reads.
+- Files in `.megaswarm/tools/` are executable code, like the scripts in a `package.json`. Megaswarm loads them when a run starts, and the MCP server loads them whenever it lists its tools. Run Megaswarm only in repositories you trust.
 - The cache key holds a tool's name, not its code. Changing a tool's code does not invalidate earlier answers. Deleting a tool a run used breaks that run's resume.

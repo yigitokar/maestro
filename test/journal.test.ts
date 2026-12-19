@@ -18,13 +18,13 @@ import {
   resolveBlobFile,
 } from '../src/journal.js';
 import type { Entry } from '../src/types.js';
-import { MaestroError } from '../src/types.js';
+import { MegaswarmError } from '../src/types.js';
 
 let dir: string;
 const opened: Journal[] = [];
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'maestro-journal-'));
+  dir = await mkdtemp(join(tmpdir(), 'megaswarm-journal-'));
 });
 
 afterEach(async () => {
@@ -343,8 +343,8 @@ describe('Journal.open failures', () => {
     async () => {
       chmodSync(dir, 0o500);
       const err = await Journal.open(dir).catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(MaestroError);
-      expect((err as MaestroError).code).toBe('journal_unwritable');
+      expect(err).toBeInstanceOf(MegaswarmError);
+      expect((err as MegaswarmError).code).toBe('journal_unwritable');
     },
   );
 

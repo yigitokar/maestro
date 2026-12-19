@@ -3,6 +3,7 @@ import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv, stripVTControlCharacters } from 'node:util';
+import { resolveStateDir } from './state-dir.js';
 import { DEFAULT_MODEL } from './types.js';
 
 const aliases = new Map([
@@ -12,6 +13,12 @@ const aliases = new Map([
 ]);
 
 export const discussionScript = fileURLToPath(new URL('../examples/workflows/discuss.js', import.meta.url));
+
+/** Only the bundled scripts may opt into project routing. Preserve the exact 1.6.0 source on resume. */
+export async function isBundledDiscussion(file: string): Promise<boolean> {
+  const [stored, bundled] = await Promise.all([readFile(file, 'utf8'), readFile(discussionScript, 'utf8')]);
+  return stored === bundled || stored === bundled.replace('Megaswarm run records', 'Maestro run records');
+}
 
 export function discussionModels(input?: string, gateway = new Map<string, string>()): string[] {
   const names = input === undefined ? [...aliases.keys()] : input.split(',');
@@ -37,7 +44,7 @@ export interface DiscussionProfile {
 
 /** Explicit, project-scoped routing. A key alone never changes a provider. */
 export async function discussionProfile(cwd: string): Promise<DiscussionProfile> {
-  const file = path.join(cwd, '.maestro', 'discuss.json');
+  const file = path.join(resolveStateDir(cwd), 'discuss.json');
   const raw = await optionalFile(file);
   const config = raw === undefined ? {} : JSON.parse(raw);
   if (
@@ -77,7 +84,7 @@ export async function desktopCodexBin(env: NodeJS.ProcessEnv): Promise<string> {
     ))
   ) {
     throw new Error(
-      'Desktop Codex CLI unavailable. Set CODEX_APP_RUNTIME_CLI_PATH or remove codex from .maestro/discuss.json.',
+      'Desktop Codex CLI unavailable. Set CODEX_APP_RUNTIME_CLI_PATH or remove codex from the project’s discuss.json.',
     );
   }
   return bin;

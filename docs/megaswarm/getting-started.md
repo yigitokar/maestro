@@ -1,6 +1,6 @@
 ---
 title: "Getting started"
-description: "Install Maestro, write a first workflow, run it and resume it."
+description: "Install Megaswarm, write a first workflow, run it and resume it."
 icon: "rocket"
 ---
 
@@ -8,17 +8,25 @@ icon: "rocket"
 
 - Node.js 22.18 or newer.
 - For agents on Claude: an `ANTHROPIC_API_KEY` in the environment.
-- For agents on Codex: the Codex CLI, installed and signed in. No Anthropic key is needed. See [Runners](/maestro/runners).
+- For agents on Codex: the Codex CLI, installed and signed in. No Anthropic key is needed. See [Runners](/megaswarm/runners).
 
 ## Install
 
-Install the `maestro-workflows` package from npm.
+Build the CLI from the repository while the first npm release under the new name is pending.
 
 ```bash
-npm install -g maestro-workflows
+git clone https://github.com/yigitokar/maestro.git megaswarm
+cd megaswarm
+npm ci
+npm run build
+npm pack
+npm install -g ./megaswarm-1.7.0.tgz
+megaswarm --help
 ```
 
-The command is `maestro`. To run it without installing, write `npx maestro-workflows` in its place. Do not use `npx maestro`: that downloads an unrelated npm package.
+To run directly from the checkout, use `node bin/megaswarm` after the build. You can skip the global installation.
+
+If you used Maestro, switch your scripts and MCP configuration to the installed `megaswarm` command. For Node projects, follow the [library instructions](/megaswarm/library). See [existing project directories](/megaswarm/runs#existing-project-directories) for how to keep using saved runs.
 
 ## A first workflow
 
@@ -56,14 +64,14 @@ log(`${confirmed.length} findings confirmed`)
 return confirmed
 ```
 
-A script starts with `export const meta` and ends with a top-level `return`. Everything between is ordinary JavaScript plus the functions Maestro provides. [Writing workflows](/maestro/workflows) describes them.
+A script starts with `export const meta` and ends with a top-level `return`. Everything between is ordinary JavaScript plus the functions Megaswarm provides. [Writing workflows](/megaswarm/workflows) describes them.
 
 ## Try it without spending anything
 
 `--dry-run` replaces every agent with a fake that answers from the schema. Nothing goes to the network.
 
 ```bash
-maestro run review.js --args '{"diffRef":"main...HEAD"}' --dry-run
+megaswarm run review.js --args '{"diffRef":"main...HEAD"}' --dry-run
 ```
 
 Progress is printed to stderr as a tree of phases and agents. The script's return value is printed to stdout as JSON.
@@ -71,41 +79,41 @@ Progress is printed to stderr as a tree of phases and agents. The script's retur
 ## Run it for real
 
 ```bash
-maestro run review.js --args '{"diffRef":"main...HEAD"}' --budget 300k
+megaswarm run review.js --args '{"diffRef":"main...HEAD"}' --budget 300k
 ```
 
-Agents run in the current directory and can read it. `--budget 300k` stops the run from spending more than about 300,000 output tokens. See [Runs, resume and budget](/maestro/runs).
+Agents run in the current directory and can read it. `--budget 300k` stops the run from spending more than about 300,000 output tokens. See [Runs, resume and budget](/megaswarm/runs).
 
-Maestro writes its state under `.maestro/` in the directory you run it in. Add `.maestro/` to that repository's `.gitignore`.
+Megaswarm writes its state under `.megaswarm/` in the directory you run it in. Add `.megaswarm/` to that repository's `.gitignore`.
 
 ## Change the script and run again cheaply
 
-Maestro prints a run ID when it starts. Use the ID from the live run to reuse successful calls and set a budget for the new attempt.
+Megaswarm prints a run ID when it starts. Use the ID from the live run to reuse successful calls and set a budget for the new attempt.
 
 ```bash
-maestro run review.js --resume <runId> --budget 300k
+megaswarm run review.js --resume <runId> --budget 300k
 ```
 
-Maestro reruns changed calls, calls whose inputs changed as a result, and any failed or skipped calls. To resume a dry run offline, include `--dry-run` again. Dry runs and live runs use separate cached answers.
+Megaswarm reruns changed calls, calls whose inputs changed as a result, and any failed or skipped calls. To resume a dry run offline, include `--dry-run` again. Dry runs and live runs use separate cached answers.
 
 ## Look at a run
 
 ```bash
-maestro runs
+megaswarm runs
 ```
 
 ```bash
-maestro show <runId>
+megaswarm show <runId>
 ```
 
 ```bash
-maestro viz <runId>
+megaswarm viz <runId>
 ```
 
 `runs` lists the runs in this directory, `show` prints one run's agents and outcome, and `viz` opens a timeline of the run in the browser.
 
 ## Next
 
-- [Writing workflows](/maestro/workflows) for the full script API.
-- [Claude Code](/maestro/claude-code) to let Claude write and start workflows for you.
+- [Writing workflows](/megaswarm/workflows) for the full script API.
+- [Claude Code](/megaswarm/claude-code) to let Claude write and start workflows for you.
 - The `examples/` directory: `review-changes`, `find-edge-cases` and `fanout-writers`, each runnable with `node examples/<name>.js --dry-run`.

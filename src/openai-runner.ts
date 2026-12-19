@@ -26,7 +26,7 @@ import {
   type AgentRunner,
   type JSONSchema,
   LIMITS,
-  MaestroError,
+  MegaswarmError,
   type RunRequest,
   type RunResult,
   type ToolContext,
@@ -88,7 +88,7 @@ export function openaiModelId(model: string): string {
   return m.startsWith('openai/') ? m.slice('openai/'.length) : m;
 }
 
-/** OpenAI reports cached tokens inside input_tokens; Maestro's input_tokens is the uncached part. */
+/** OpenAI reports cached tokens inside input_tokens; Megaswarm's input_tokens is the uncached part. */
 function toUsage(u: ResponseBody['usage']): Usage {
   const input = u?.input_tokens ?? 0;
   const cached = Math.min(u?.input_tokens_details?.cached_tokens ?? 0, input);
@@ -187,7 +187,7 @@ export class OpenAIRunner implements AgentRunner {
   async run(req: RunRequest): Promise<RunResult> {
     const writers = req.tools.filter((t) => t.write).map((t) => t.name);
     if (writers.length > 0 && !req.isolated) {
-      throw new MaestroError(
+      throw new MegaswarmError(
         `write tools (${writers.join(', ')}) require isolation: 'worktree'`,
         'write_tool_without_isolation',
       );

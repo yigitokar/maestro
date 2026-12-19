@@ -29,6 +29,7 @@ import {
   unknownMetaKeys,
 } from './runtime.js';
 import { defaultConcurrency, Scheduler } from './scheduler.js';
+import { resolveStateDir } from './state-dir.js';
 import { systemPrompt } from './system-prompt.js';
 import { buildTools } from './tools.js';
 import type {
@@ -43,7 +44,7 @@ import type {
   Usage,
   WorkflowMeta,
 } from './types.js';
-import { DEFAULT_MODEL, MaestroError } from './types.js';
+import { DEFAULT_MODEL, MegaswarmError } from './types.js';
 import { addUsage, cacheReadRatio, hasCacheInfo, totalInput } from './usage.js';
 
 export interface RunOptions {
@@ -62,7 +63,7 @@ export interface RunOptions {
   runner?: AgentRunner;
   /** Agents' working dir / git repo. Default process.cwd(). */
   cwd?: string;
-  /** Default <cwd>/.maestro. */
+  /** Default <cwd>/.megaswarm. Existing projects with only .maestro keep that directory. */
   stateDir?: string;
   /** Registry for `name` and workflow('<name>'). Default <stateDir>/workflows (<name>.js). */
   workflowsDir?: string;
@@ -152,7 +153,7 @@ export async function checkRunMode(runDir: string, runner?: AgentRunner, seen = 
     // Older run.json records only the most recent runner. Check for earlier attempts in the
     // other mode too, since their successful rows may still be in the journal.
     const [{ lines }, rows] = await Promise.all([readEventLines(runDir), readEntries(runDir)]).catch((e) => {
-      throw new MaestroError(
+      throw new MegaswarmError(
         `Cannot verify the execution mode of ${path.basename(runDir)}. Start a new run. ${errorText(e)}`,
         'run_mode_mismatch',
       );
@@ -165,7 +166,7 @@ export async function checkRunMode(runDir: string, runner?: AgentRunner, seen = 
       }
     }
     if (modes.size !== 1) {
-      throw new MaestroError(
+      throw new MegaswarmError(
         'Cannot establish a single dry-run or live mode for this journal. Start a new run.',
         'run_mode_mismatch',
       );
@@ -175,13 +176,14 @@ export async function checkRunMode(runDir: string, runner?: AgentRunner, seen = 
     // Trace only the runs that contributed rows. Never treat an unverified seed as live.
     for (const row of rows) {
       if (row.cachedFrom === undefined) continue;
-      if (!SAFE_ID.test(row.cachedFrom)) throw new MaestroError('Invalid replay source', 'run_mode_mismatch');
+      if (!SAFE_ID.test(row.cachedFrom))
+        throw new MegaswarmError('Invalid replay source', 'run_mode_mismatch');
       const source = path.join(path.dirname(runDir), row.cachedFrom);
       if (!seen.has(source)) {
         try {
           await checkRunMode(source, runner, seen);
         } catch {
-          throw new MaestroError(
+          throw new MegaswarmError(
             `Cannot verify that results copied from ${row.cachedFrom} used the same execution mode. Start a new run.`,
             'run_mode_mismatch',
           );
@@ -190,7 +192,7 @@ export async function checkRunMode(runDir: string, runner?: AgentRunner, seen = 
     }
   }
   if (previous !== dryRun) {
-    throw new MaestroError(
+    throw new MegaswarmError(
       previous
         ? 'This is a dry run. Use --dry-run to resume or replay it, or start a new live run.'
         : 'This is a live run. Start a new run with --dry-run to simulate it offline.',
@@ -216,7 +218,7 @@ export function replay(opts: ReplayOptions): RunHandle {
 export function run(opts: RunOptions): RunHandle {
   const runId = opts.resumeFromRunId ?? opts.runId ?? generateRunId();
   const cwd = path.resolve(opts.cwd ?? process.cwd());
-  const stateDir = path.resolve(cwd, opts.stateDir ?? '.maestro');
+  const stateDir = resolveStateDir(cwd, opts.stateDir);
   const runDir = path.join(stateDir, 'runs', runId);
   const workflowsDir = path.resolve(cwd, opts.workflowsDir ?? path.join(stateDir, 'workflows'));
   const toolsDir = path.resolve(cwd, opts.toolsDir ?? path.join(stateDir, 'tools'));
@@ -328,7 +330,7 @@ export function run(opts: RunOptions): RunHandle {
 
     const turnUsage: Usage = { input_tokens: 0, output_tokens: 0 };
     let res: RunResult | undefined;
-    let configurationError: MaestroError | undefined;
+    let configurationError: MegaswarmError | undefined;
     let status: EntryStatus = 'null';
     let result: unknown = null;
     let error: string | undefined;
@@ -402,7 +404,7 @@ export function run(opts: RunOptions): RunHandle {
           } else {
             // Record failures and release the slot and worktree before propagating a
             // runner configuration error through parallel() or pipeline().
-            if (e instanceof MaestroError && isFatalScriptError(e)) configurationError = e;
+            if (e instanceof MegaswarmError && isFatalScriptError(e)) configurationError = e;
             status = 'null';
             error = errorText(e);
             emitLog(`agent ${o.label ?? key} failed: ${error}`, frame.group);
@@ -558,7 +560,7 @@ export function run(opts: RunOptions): RunHandle {
   /** spec 3.4: one nesting level; the child shares journal, counter, scheduler, budget, abort and events. */
   async function workflowHook(frame: Frame, ref: string | { scriptPath: string }, wfArgs: unknown) {
     if (frame.depth >= 1) {
-      throw new MaestroError(
+      throw new MegaswarmError(
         'nested_workflow: workflow() may only be called from the top-level script',
         'nested_workflow',
       );

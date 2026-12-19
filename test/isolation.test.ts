@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { branchNameFor, gc, Isolation, type WorktreeLease } from '../src/isolation.js';
-import { MaestroError } from '../src/types.js';
+import { MegaswarmError } from '../src/types.js';
 
 beforeAll(() => {
   // A developer machine's global config (gpgsign, hooks) must not leak into the fixtures.
@@ -25,14 +25,14 @@ function sh(cwd: string, ...args: string[]): string {
 const tmpDirs: string[] = [];
 
 async function makeRepo(): Promise<string> {
-  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-iso-')));
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-iso-')));
   tmpDirs.push(dir);
   sh(dir, 'init', '-q', '-b', 'main');
   sh(dir, 'config', 'user.name', 'Test');
   sh(dir, 'config', 'user.email', 'test@example.com');
   sh(dir, 'config', 'commit.gpgsign', 'false');
   // Trailing slash on purpose: it does not match a node_modules symlink (the exclude must).
-  // `.maestro/` deliberately NOT ignored here: Isolation has to keep it out of status itself.
+  // `.megaswarm/` deliberately NOT ignored here: Isolation has to keep it out of status itself.
   await fs.writeFile(path.join(dir, '.gitignore'), 'node_modules/\n');
   await fs.writeFile(path.join(dir, 'README.md'), 'hello\n');
   sh(dir, 'add', '-A');
@@ -299,8 +299,8 @@ describe('Isolation', () => {
     expect(opens[0]?.status).toBe('fulfilled');
     expect(opens[1]?.status).toBe('rejected');
     const err = (opens[1] as PromiseRejectedResult).reason;
-    expect(err).toBeInstanceOf(MaestroError);
-    expect((err as MaestroError).code).toBe('duplicate_writer_branch');
+    expect(err).toBeInstanceOf(MegaswarmError);
+    expect((err as MegaswarmError).code).toBe('duplicate_writer_branch');
     const first = (opens[0] as PromiseFulfilledResult<WorktreeLease>).value;
     await first.close(false);
     const again = await iso.open({ key: `${H('4')}:0`, label: 'same', hash: H('4'), n: 0, writer: true });
@@ -319,7 +319,7 @@ describe('Isolation', () => {
     // main moves ahead by two commits; `git add -A` in main must not pick up the nested worktree
     await commitIn(repo, 'm1.txt', '1\n');
     await commitIn(repo, 'm2.txt', '2\n');
-    expect(sh(repo, 'ls-files')).not.toContain('.maestro');
+    expect(sh(repo, 'ls-files')).not.toContain('.megaswarm');
     expect(sh(repo, 'rev-parse', 'HEAD')).not.toBe(base);
     await commitIn(lease.path, 'w.txt', 'w\n');
     expect(await lease.close(true)).toEqual(handoff(repo, 'wf/mv/w'));
@@ -352,7 +352,7 @@ describe('Isolation', () => {
 
   it('honours a custom worktreeRoot outside the repo', async () => {
     const repo = await makeRepo();
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-iso-root-'));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-iso-root-'));
     tmpDirs.push(root);
     const iso = new Isolation({ repoDir: repo, runId: 'cr', worktreeRoot: root });
     const lease = await iso.open({ key: 'k:0', hash: H('b'), n: 0, writer: false });

@@ -16,7 +16,7 @@ import {
   WRITER_INSTRUCTION,
 } from '../src/runner.js';
 import { buildTools } from '../src/tools.js';
-import { LIMITS, MaestroError, type RunRequest, type ToolDef, type Usage } from '../src/types.js';
+import { LIMITS, MegaswarmError, type RunRequest, type ToolDef, type Usage } from '../src/types.js';
 
 // ---- scripted Messages API ------------------------------------------------------------------
 
@@ -87,7 +87,7 @@ function scripted(steps: Step[]) {
 
 let cwd: string;
 beforeAll(async () => {
-  cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-runner-')));
+  cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-runner-')));
   await fs.writeFile(path.join(cwd, 'notes.txt'), 'alpha\nbeta\n');
   await fs.writeFile(path.join(cwd, 'CLAUDE.md'), 'Always answer in lowercase.\n');
 });
@@ -412,7 +412,7 @@ describe('AnthropicRunner: tool loop', () => {
     const { client, bodies } = scripted([reply([text('x')], 'end_turn')]);
     const tools = buildTools(['read_file', 'write_file'], true);
     const runner = runnerFor(client);
-    await expect(runner.run(makeReq({ tools, isolated: false }).req)).rejects.toThrowError(MaestroError);
+    await expect(runner.run(makeReq({ tools, isolated: false }).req)).rejects.toThrowError(MegaswarmError);
     await expect(runner.run(makeReq({ tools, isolated: false }).req)).rejects.toMatchObject({
       code: 'write_tool_without_isolation',
     });
@@ -655,7 +655,7 @@ describe('systemPrompt and schema helpers', () => {
     const writer = systemPrompt({ cwd, writer: true });
     expect(writer).toContain(WRITER_INSTRUCTION);
     expect(writer).toContain('git_commit');
-    const empty = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-nomd-'));
+    const empty = await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-nomd-'));
     expect(systemPrompt({ cwd: empty, writer: false })).toBe(RETURN_CONTRACT);
     await fs.rm(empty, { recursive: true, force: true });
   });

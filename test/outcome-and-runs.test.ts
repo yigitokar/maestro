@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 
 async function makeDir(): Promise<string> {
-  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-outcome-')));
+  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-outcome-')));
   dirs.push(d);
   return d;
 }
@@ -35,7 +35,7 @@ async function runCli(argv: string[], cwd: string) {
   return { code, stdout, stderr };
 }
 
-describe('outcome.json, cross-session MCP WorkflowResult, maestro runs/show/viz, and meta warnings', () => {
+describe('outcome.json, cross-session MCP WorkflowResult, megaswarm runs/show/viz, and meta warnings', () => {
   it('persists outcome.json for both ok and failed runs, updates it on resume, and warns on unknown meta keys', async () => {
     const dir = await makeDir();
     const logs: string[] = [];
@@ -145,7 +145,7 @@ return { answer: v };`,
     }
   });
 
-  it('surfaces outcome in maestro show, maestro viz snapshot/HTML, and lists runs via maestro runs / ls', async () => {
+  it('surfaces outcome in megaswarm show, megaswarm viz snapshot/HTML, and lists runs via megaswarm runs / ls', async () => {
     const dir = await makeDir();
     const empty = await runCli(['runs'], dir);
     expect(empty.code).toBe(0);

@@ -75,7 +75,7 @@ export interface TraceToolCall {
   ok: boolean;
 }
 
-/** What an agent did, kept for audit (`maestro show`): why did it return what it returned? */
+/** What an agent did, kept for audit (`megaswarm show`): why did it return what it returned? */
 export interface Trace {
   toolCalls: TraceToolCall[];
   /** First 2,000 characters of the final text; with a schema, the last assistant text before stage 2. */
@@ -124,7 +124,7 @@ export interface Entry {
   };
   /** Large failure inputs live in blobs/<key>.input.json. */
   failureInputBlob?: true;
-  /** Dirty worktree left behind by a writer (spec 3.6), for audit and `maestro gc`. */
+  /** Dirty worktree left behind by a writer (spec 3.6), for audit and `megaswarm gc`. */
   worktree?: { path: string; diffStat: string };
   /** Audit-only trace of the live run; `{ blob: key }` when `traceBlob` (over 64 KB, blobs/<key>.trace.json). */
   trace?: Trace | { blob: string };
@@ -213,7 +213,7 @@ export interface RunResult {
   /**
    * The model ID this runner sent to its provider. It can differ from `RunRequest.model`: a runner-level
    * override, a default put in place of another provider's ID. The run records it with the call and
-   * `maestro eval` prices the call at it.
+   * `megaswarm eval` prices the call at it.
    *
    * `null` says the call ran on a model this runner cannot name (CodexRunner on the Codex configuration
    * default); such a call gets no cost estimate. Unset says nothing, and the call is priced from the
@@ -315,7 +315,7 @@ export const LIMITS = {
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 
 /** Script-level errors (thrown into the script; never silently null). */
-export class MaestroError extends Error {
+export class MegaswarmError extends Error {
   constructor(
     message: string,
     readonly code:
@@ -337,6 +337,6 @@ export class MaestroError extends Error {
       | 'duplicate_writer_branch',
   ) {
     super(message);
-    this.name = 'MaestroError';
+    this.name = 'MegaswarmError';
   }
 }

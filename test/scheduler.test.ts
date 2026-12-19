@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { defaultConcurrency, Scheduler } from '../src/scheduler.js';
 import { abortableSleep } from '../src/testing/fake-runner.js';
-import { MaestroError } from '../src/types.js';
+import { MegaswarmError } from '../src/types.js';
 
 function deferred<T = void>() {
   let resolve!: (v: T) => void;
@@ -239,8 +239,8 @@ describe('Scheduler.admit', () => {
     } catch (e) {
       caught = e;
     }
-    expect(caught).toBeInstanceOf(MaestroError);
-    expect((caught as MaestroError).code).toBe('agent_cap');
+    expect(caught).toBeInstanceOf(MegaswarmError);
+    expect((caught as MegaswarmError).code).toBe('agent_cap');
     expect(s.admitted()).toBe(1000);
     // A refused admit does not consume the counter and keeps refusing.
     expect(() => s.admit()).toThrow(expect.objectContaining({ code: 'agent_cap' }));
@@ -251,7 +251,7 @@ describe('Scheduler.admit', () => {
     const s = new Scheduler({ concurrency: 4, maxAgents: 3 });
     expect(s.maxAgents).toBe(3);
     expect([s.admit(), s.admit(), s.admit()]).toEqual([0, 1, 2]);
-    expect(() => s.admit()).toThrow(MaestroError);
+    expect(() => s.admit()).toThrow(MegaswarmError);
     expect(() => s.admit()).toThrow(expect.objectContaining({ code: 'agent_cap' }));
     expect(s.admitted()).toBe(3);
   });
@@ -277,9 +277,9 @@ describe('Scheduler.checkItems', () => {
       } catch (e) {
         caught = e;
       }
-      expect(caught).toBeInstanceOf(MaestroError);
-      expect((caught as MaestroError).code).toBe('item_limit');
-      expect((caught as MaestroError).message).toContain(where);
+      expect(caught).toBeInstanceOf(MegaswarmError);
+      expect((caught as MegaswarmError).code).toBe('item_limit');
+      expect((caught as MegaswarmError).message).toContain(where);
     }
   });
 });

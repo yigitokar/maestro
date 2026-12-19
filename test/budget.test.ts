@@ -2,14 +2,14 @@
 
 import { describe, expect, it } from 'vitest';
 import { Budget, type BudgetLease, parseBudgetDirective } from '../src/budget.js';
-import { LIMITS, MaestroError } from '../src/types.js';
+import { LIMITS, MegaswarmError } from '../src/types.js';
 
 function expectBudgetThrow(fn: () => unknown): void {
   try {
     fn();
   } catch (e) {
-    expect(e).toBeInstanceOf(MaestroError);
-    expect((e as MaestroError).code).toBe('budget_exceeded');
+    expect(e).toBeInstanceOf(MegaswarmError);
+    expect((e as MegaswarmError).code).toBe('budget_exceeded');
     return;
   }
   throw new Error('expected budget_exceeded throw');
@@ -68,8 +68,8 @@ describe('Budget entry reservation', () => {
     expect(leases).toHaveLength(4);
     expect(errors).toHaveLength(12);
     for (const e of errors) {
-      expect(e).toBeInstanceOf(MaestroError);
-      expect((e as MaestroError).code).toBe('budget_exceeded');
+      expect(e).toBeInstanceOf(MegaswarmError);
+      expect((e as MegaswarmError).code).toBe('budget_exceeded');
     }
     expect(b.inflight()).toBe(4);
   });
@@ -111,8 +111,8 @@ describe('Budget turn-level abort', () => {
     expect(b.spent()).toBe(21_000);
     for (const l of [l1, l2, l3]) {
       expect(l.signal.aborted).toBe(true);
-      expect(l.signal.reason).toBeInstanceOf(MaestroError);
-      expect((l.signal.reason as MaestroError).code).toBe('budget_exceeded');
+      expect(l.signal.reason).toBeInstanceOf(MegaswarmError);
+      expect((l.signal.reason as MegaswarmError).code).toBe('budget_exceeded');
     }
     expectBudgetThrow(() => b.enter());
     // Still throws after everyone released (spent > total clause).
@@ -138,8 +138,8 @@ describe('Budget turn-level abort', () => {
     turn++;
     lease.report(1);
     expect(lease.signal.aborted).toBe(true);
-    expect(lease.signal.reason).toBeInstanceOf(MaestroError);
-    expect((lease.signal.reason as MaestroError).code).toBe('budget_exceeded');
+    expect(lease.signal.reason).toBeInstanceOf(MegaswarmError);
+    expect((lease.signal.reason as MegaswarmError).code).toBe('budget_exceeded');
     expect(abortedAtTurn).toBe(5);
   });
 

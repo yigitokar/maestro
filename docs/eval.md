@@ -43,7 +43,7 @@ SZZ gürültülüdür. Refactor'lar, biçim değişiklikleri ve kusurun yalnızc
 
 ### 2.2 Ajanla eleme
 
-Her aday PR için tek bir ajan koşar ve PR'a bağlanan bütün fix'lere bakar; en fazla 8 fix, merge'e en yakın olanlar önce. Bu, Maestro'nun kendisiyle yazılmış bir workflow'dur (`eval/workflows/triage.js`). Ajan, madencilikte kullanılan trunk ucunda taze kurulmuş bir repoda çalışır (`eval/data/repos/<repo>-tip`), böylece hem PR'ı hem fix'leri görür; merge anındaki kodu `git show <merge>:<dosya>` ile okur. Model Sonnet 5.5, effort `medium`. Her fix için dört soruya cevap verir:
+Her aday PR için tek bir ajan koşar ve PR'a bağlanan bütün fix'lere bakar; en fazla 8 fix, merge'e en yakın olanlar önce. Bu, Megaswarm'ın kendisiyle yazılmış bir workflow'dur (`eval/workflows/triage.js`). Ajan, madencilikte kullanılan trunk ucunda taze kurulmuş bir repoda çalışır (`eval/data/repos/<repo>-tip`), böylece hem PR'ı hem fix'leri görür; merge anındaki kodu `git show <merge>:<dosya>` ile okur. Model Sonnet 5.5, effort `medium`. Her fix için dört soruya cevap verir:
 
 1. Fix gerçekten bir kusuru mu düzeltiyor, yoksa refactor ya da özellik mi?
 2. Kusur bu PR ile mi geldi?
@@ -180,7 +180,7 @@ Sonuç: set için lula-311 (19 satır), lula-366 (353), lula-360 (659), lula-298
 
 Temiz PR'lar aynı biçimde, `kind: "clean"` ve boş `bugs` ile yazılır. Set (20 bug'lı ve 5 temiz PR) `eval/data/set.json`'da, pilotun temiz PR'ları `eval/data/pilot.json`'dadır.
 
-Etiketler private lula kodunu anlatır. Bu yüzden araçlar maestro'da, veriler git'e girmeyen `eval/data/` altında durur.
+Etiketler private lula kodunu anlatır. Bu yüzden araçlar Megaswarm'da, veriler git'e girmeyen `eval/data/` altında durur.
 
 ## 3. Sızıntı önlemleri
 
@@ -192,13 +192,13 @@ git init -q <cell> && git -C <cell> fetch -q --no-tags <lula> <M> && git -C <cel
 
 Kodda bu adım `eval/materialize.ts`'tir. Bu repoda remote yoktur ve yalnızca `M`'nin ataları bulunur. Komut PR #546'nın merge commit'iyle (`7964fab`) denendi. Sonuç: `git log --all` yalnızca `M`'ye kadar gidiyor, `git cat-file -t 2a877f1a` "Not a valid object name" veriyor, `.git` altında ne ref ne remote ne de lula'nın yolu kalıyor. lula'ya hiçbir şey yazılmıyor. Gerekçe: salt-okur bash `git log --all` ve `git show <sha>` çalıştırmaya izin verir. lula'nın bir worktree'si, nesne deposunu paylaştığı için gelecekteki fix'i gösterir.
 
-**State dizini repo dışında.** Varsayılan `<cwd>/.maestro/`'dur. Journal'lar bulgu taşır, yani sonraki bir hücrenin ajanı önceki hücrelerin cevaplarını `cat` ile okuyabilirdi. Her hücre `--state-dir` ile repo dışına yazar.
+**State dizini repo dışında.** Varsayılan `<cwd>/.megaswarm/`'dur. Journal'lar bulgu taşır, yani sonraki bir hücrenin ajanı önceki hücrelerin cevaplarını `cat` ile okuyabilirdi. Her hücre `--state-dir` ile repo dışına yazar.
 
 **Yol sınırı yok.** `cat`, `ls`, `find` ve `rg` cwd dışını okuyabilir. Bu bilinçli bir karardır ([decisions.md](decisions.md), "Dosya araçlarında yol sınırı"). Dolayısıyla ne prompt'ta ne de lula'nın merge anındaki `CLAUDE.md`'sinde orijinal lula yolu ya da state dizini geçmemelidir. Bu kontrol kurulumda yapılır.
 
 **Sonradan trace denetimi.** Her hücrenin trace'i, yani ajanların araç çağrıları, üç şey için taranır: hücre reposu dışındaki mutlak yollar, `--all` ve hücre reposunda olmayan SHA'lar. İşaretlenen hücreler raporda listelenir ve bir kez yeniden koşar.
 
-**Önceki ölçüm hakkında not.** README'deki "bug'lı kurulum" bir ters-fix diff'iydi (`2a877f1a 2a877f1a^1`) ve lula'nın bir worktree'sinde koştu. Prompt'taki diffRef fix'in SHA'sını içeriyordu, `git show 2a877f1a` fix'in mesajını gösterir ve diff'in kendisi kaldırılan kontrolleri birebir gösteriyordu. O koşu bir duman testidir, kanıt değildir. Ters-fix diff'leri ucuz ve kesin etiketli bir duman seti olarak kalır ama 20'ye sayılmaz. Ajanların fix'e bakıp bakmadığı o koşuların trace'lerinden `maestro show` ile görülebilir.
+**Önceki ölçüm hakkında not.** README'deki "bug'lı kurulum" bir ters-fix diff'iydi (`2a877f1a 2a877f1a^1`) ve lula'nın bir worktree'sinde koştu. Prompt'taki diffRef fix'in SHA'sını içeriyordu, `git show 2a877f1a` fix'in mesajını gösterir ve diff'in kendisi kaldırılan kontrolleri birebir gösteriyordu. O koşu bir duman testidir, kanıt değildir. Ters-fix diff'leri ucuz ve kesin etiketli bir duman seti olarak kalır ama 20'ye sayılmaz. Ajanların fix'e bakıp bakmadığı o koşuların trace'lerinden `megaswarm show` ile görülebilir.
 
 ## 4. Kollar
 
@@ -213,7 +213,7 @@ Kodda bu adım `eval/materialize.ts`'tir. Bu repoda remote yoktur ve yalnızca `
 
 Ortak ayarlar:
 
-- **Model:** iki kolda aynı, `MAESTRO_MODEL` ile. Önerilen Sonnet 5.5, çünkü maliyeti ölçüldü. Alternatif, kodun varsayılanı olan Opus 5.5.
+- **Model:** iki kolda aynı, `MEGASWARM_MODEL` ile. Önerilen Sonnet 5.5, çünkü maliyeti ölçüldü. Alternatif, kodun varsayılanı olan Opus 5.5.
 - **diffRef:** `M^1 M`. Çalışma ağacı `M`'de durur.
 - **Bütçe:** Hücre başına 400k çıktı tokeni. Ölçülen en yüksek koşu 135k'ydı. Bütçe dolarsa B skeptiklerini sessizce kaybeder, bu yüzden `budget_exceeded` her hücre için kaydedilir.
 
@@ -223,7 +223,7 @@ Puanlanan şey her kolun son dönüş değeridir. B'de bu sentez çıktısıdır
 
 ## 5. Koşu protokolü
 
-**Dondurma.** Tam koşudan önce `eval/data/manifest.json` yazılır. İçinde şunlar bulunur: maestro commit SHA'sı, `set.json`, kol script'leri ve hakem prompt'unun hash'leri, model ve bütün parametreler. Eval sonuçları görüldükten sonra B'nin prompt'ları değişmez; değişirse yeni bir manifest ve yeni bir tam koşu gerekir.
+**Dondurma.** Tam koşudan önce `eval/data/manifest.json` yazılır. İçinde şunlar bulunur: Megaswarm commit SHA'sı, `set.json`, kol script'leri ve hakem prompt'unun hash'leri, model ve bütün parametreler. Eval sonuçları görüldükten sonra B'nin prompt'ları değişmez; değişirse yeni bir manifest ve yeni bir tam koşu gerekir.
 
 **Pilot.** Ters-fix `2a877f1a` (kurulumu bölüm 2.2) ve setin dışındaki 2 temiz PR (lula-252 ve lula-f82693144, bölüm 2.4) × 2 kol × 1 tekrar. Hücre başına gerçek doları ve duvar saatini ölçer. Hakemi ve trace denetimini sınar; ters-fix'in etiketi kesin olduğu için hakemin eşleştirmesi doğrudan kontrol edilir. Tahmini maliyet yaklaşık $15. Pilot 801–2000 satırlık bir PR içermez, bu yüzden büyük PR'lardaki B maliyeti ilk tam koşu tekrarında ölçülür.
 
@@ -328,7 +328,7 @@ Sıra:
 
 1. **Kolların modeli:** Sonnet 5.5 (`claude-sonnet-5-5`), çünkü maliyeti ölçüldü. Opus 5.5 seçilmedi.
 2. **A'nın effort'u:** `high`.
-3. **Veri yeri:** maestro'da git'e girmeyen `eval/data/`.
+3. **Veri yeri:** Megaswarm'da git'e girmeyen `eval/data/`.
 4. **Bütçe:** kabaca $250–400.
 5. **Kapsam:** 2000 satır üstü PR'lar dışarıda kalır. İlk karar 800'dü; aynı gün 2000'e genişletildi, çünkü ≤800 ile elemeden yalnızca 15 aday geçti ve onaydan sonra set 20'nin hayli altında kalacaktı (bölüm 2.2). Tek bilinen örneğimiz #546 (yaklaşık 4.150 satır) yine sete girmez; rapor bunu kapsam sınırı olarak yazar.
 6. **Madencilik:** geniş fix deseni ve aynı gün hotfix'ler (bölüm 2.1, 2.2).
@@ -361,7 +361,7 @@ git clone https://github.com/review-bench/ReviewBench eval/data/reviewbench
 npm run build && node eval/reviewbench/run.js --out eval/data/rb/pilot --repeats 1 --only PierreJanineh_TechDebtMCP_135-16a54f0f,AA-Factory_aafactory-prototype_17-a1978cb7,DisciplinedSoftware_Codebase-Conversion_1-4b46d68c
 ```
 
-Çalıştırıcı her PR × kol × tekrarı ayrı bir Maestro run'ı olarak, sabit tohumla karıştırılmış sırada koşar ve her hücrenin bulgularını `findings/<kol>-r<tekrar>/<pr>.json` dosyasına benchmark'ın hakem girdisi biçiminde yazar. Biten hücreler `results.jsonl`'dadır ve aynı komut kaldığı yerden devam eder. `--max-dollars` (varsayılan 50) o dizinin harcaması o tutara ulaşınca yeni hücre başlatmaz. `--dry-run` ağa çıkmaz. Hiç inceleme döndürmeyen bir hücre (ajan null) başarısız yazılır ve bulgu dosyası almaz, böylece hakem bozuk bir koşuyu "inceledi, bir şey bulmadı" diye puanlamaz. Ajanlarından biri null ya da skipped biten hücre (API hatası, bütçe) "degraded" yazılır ve o da bulgu dosyası almaz: eksik bulucu ya da eksik skeptik oyu en çok ajanı olan B'nin aleyhine işlerdi. Aynı komut bu hücreleri resume eder ve yalnızca ölen ajanları yeniden koşar; `--accept-degraded` olduğu gibi puanlatır. Fiyatı `eval/_launcher.js`'te olmayan bir modelle gerçek koşu başlamaz, çünkü harcama sınırı o zaman işlemezdi.
+Çalıştırıcı her PR × kol × tekrarı ayrı bir Megaswarm run'ı olarak, sabit tohumla karıştırılmış sırada koşar ve her hücrenin bulgularını `findings/<kol>-r<tekrar>/<pr>.json` dosyasına benchmark'ın hakem girdisi biçiminde yazar. Biten hücreler `results.jsonl`'dadır ve aynı komut kaldığı yerden devam eder. `--max-dollars` (varsayılan 50) o dizinin harcaması o tutara ulaşınca yeni hücre başlatmaz. `--dry-run` ağa çıkmaz. Hiç inceleme döndürmeyen bir hücre (ajan null) başarısız yazılır ve bulgu dosyası almaz, böylece hakem bozuk bir koşuyu "inceledi, bir şey bulmadı" diye puanlamaz. Ajanlarından biri null ya da skipped biten hücre (API hatası, bütçe) "degraded" yazılır ve o da bulgu dosyası almaz: eksik bulucu ya da eksik skeptik oyu en çok ajanı olan B'nin aleyhine işlerdi. Aynı komut bu hücreleri resume eder ve yalnızca ölen ajanları yeniden koşar; `--accept-degraded` olduğu gibi puanlatır. Fiyatı `eval/_launcher.js`'te olmayan bir modelle gerçek koşu başlamaz, çünkü harcama sınırı o zaman işlemezdi.
 
 **Puanlama.**
 

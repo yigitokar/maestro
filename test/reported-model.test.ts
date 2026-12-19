@@ -1,5 +1,5 @@
 // The model a runner really sent (RunResult.model): recorded on the agent_end event and the journal row,
-// and what `maestro eval` prices a live call at. Mocked transports and a fake Codex binary only.
+// and what `megaswarm eval` prices a live call at. Mocked transports and a fake Codex binary only.
 
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-reported-model-')));
+  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-reported-model-')));
   dirs.push(d);
   return d;
 }
@@ -168,9 +168,9 @@ return await agent('go', { model: 'gemini-4-hydrogen' });`,
     expect(record.cases[0]?.estimatedCostUsd).toBe(4);
     expect(record.summary.estimatedCostUsd).toBe(4);
 
-    // The same run as an older Maestro wrote it: no model on agent_end, so the requested model is priced.
+    // The same run as an older Megaswarm wrote it: no model on agent_end, so the requested model is priced.
     const runId = record.cases[0]!.runId;
-    const stateDir = path.join(cwd, '.maestro');
+    const stateDir = path.join(cwd, '.megaswarm');
     const eventsFile = path.join(stateDir, 'runs', runId, 'events.jsonl');
     const lines = (await readFile(eventsFile, 'utf8')).trim().split('\n');
     const legacy = lines.map((line) => {
@@ -211,7 +211,7 @@ return await agent('go ' + args, { model: 'gemini-4-hydrogen' });`,
     expect(record.summary.estimatedCostUsd).toBe(0.000049);
 
     // Without run_start the events are not read for cost, whatever model they carry.
-    const stateDir = path.join(cwd, '.maestro');
+    const stateDir = path.join(cwd, '.megaswarm');
     const [runA, runB] = record.cases.map((c) => c.runId) as [string, string, string];
     const eventsFile = path.join(stateDir, 'runs', runA, 'events.jsonl');
     const lines = (await readFile(eventsFile, 'utf8')).trim().split('\n');
@@ -290,7 +290,7 @@ return [await agent('known', { model: 'gemini-4-hydrogen' }), await agent('unkno
     expect(overridden.summary.tokens.input).toBe(1_000_000);
     expect(overridden.summary.estimatedCostUsd).toBe(3);
 
-    // The request carries Maestro's Claude default, which Codex never receives: the model is unknown.
+    // The request carries Megaswarm's Claude default, which Codex never receives: the model is unknown.
     const configDefault = await runEval({
       ...opts,
       runner: new CodexRunner({ bin: fakeCodex, ignoreUserConfig: true }),

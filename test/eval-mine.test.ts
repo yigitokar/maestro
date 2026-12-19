@@ -59,7 +59,7 @@ let res: MineResult;
 beforeAll(async () => {
   process.env.GIT_CONFIG_GLOBAL = '/dev/null';
   process.env.GIT_CONFIG_NOSYSTEM = '1';
-  dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-eval-mine-')));
+  dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-eval-mine-')));
   git(0, 'init', '-q', '-b', 'main');
   git(0, 'config', 'user.name', 'Test');
   git(0, 'config', 'user.email', 'test@example.com');

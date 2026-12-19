@@ -8,7 +8,7 @@ import { expect, it } from 'vitest';
 import { acquireRunWriter } from '../src/run-writer.js';
 
 it('protects a live writer in another process and lets only one contender reclaim its abandoned lock', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'maestro-writer-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-writer-'));
   const lock = path.join(dir, '.writer');
   try {
     const owner = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {

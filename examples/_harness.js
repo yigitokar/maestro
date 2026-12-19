@@ -1,6 +1,6 @@
 // Shared host for the example launchers: reads examples/workflows/<name>.js and runs it with
 // run(). --dry-run uses FakeRunner with canned answers (no network); otherwise AnthropicRunner.
-// Needs a build first: npm run build. MAESTRO_MODEL picks the model for real runs.
+// Needs a build first: npm run build. MEGASWARM_MODEL picks the model for real runs.
 
 import { mkdtemp, readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -37,23 +37,22 @@ export async function runExample({ name, args, rules, setup }) {
     return;
   }
   // Output-token ceiling, same forms as --budget (250000, 250k, 1.5m).
-  const budget = process.env.MAESTRO_BUDGET ? parseBudgetDirective(process.env.MAESTRO_BUDGET) : undefined;
+  const limit = process.env.MEGASWARM_BUDGET ?? process.env.MAESTRO_BUDGET;
+  const budget = limit ? parseBudgetDirective(limit) : undefined;
   if (budget === null) {
-    console.error(
-      `${name}: invalid MAESTRO_BUDGET "${process.env.MAESTRO_BUDGET}" (e.g. 250000, 250k, 1.5m)`,
-    );
+    console.error(`${name}: invalid MEGASWARM_BUDGET "${limit}" (e.g. 250000, 250k, 1.5m)`);
     process.exitCode = 1;
     return;
   }
   const { cwd } = setup ? await setup(dryRun) : { cwd: process.cwd() };
-  const stateDir = dryRun ? await mkdtemp(path.join(os.tmpdir(), `maestro-${name}-`)) : undefined;
+  const stateDir = dryRun ? await mkdtemp(path.join(os.tmpdir(), `megaswarm-${name}-`)) : undefined;
   const script = await readFile(path.join(here, 'workflows', `${name}.js`), 'utf8');
   const handle = run({
     script,
     args: effectiveArgs,
     cwd,
     ...(stateDir ? { stateDir } : {}),
-    model: process.env.MAESTRO_MODEL, // undefined → DEFAULT_MODEL
+    model: process.env.MEGASWARM_MODEL ?? process.env.MAESTRO_MODEL, // undefined → DEFAULT_MODEL
     ...(budget !== undefined ? { budget } : {}),
     runner: dryRun ? new FakeRunner(rules) : new AnthropicRunner(),
     ...(dryRun ? { concurrency: 4 } : {}),

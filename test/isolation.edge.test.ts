@@ -41,7 +41,7 @@ async function tmp(prefix: string): Promise<string> {
 }
 
 async function makeRepo(): Promise<string> {
-  const dir = await tmp('maestro-iso-edge-');
+  const dir = await tmp('megaswarm-iso-edge-');
   sh(dir, 'init', '-q', '-b', 'main');
   sh(dir, 'config', 'user.name', 'Test');
   sh(dir, 'config', 'user.email', 'test@example.com');
@@ -92,7 +92,7 @@ const isRoot = process.getuid?.() === 0;
 
 /** Is the temp filesystem case-insensitive (default APFS / NTFS)? The fixtures live under os.tmpdir(). */
 function caseInsensitiveTmp(): boolean {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'maestro-iso-case-'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'megaswarm-iso-case-'));
   try {
     writeFileSync(path.join(dir, 'CaseProbe.tmp'), 'x');
     return existsSync(path.join(dir, 'caseprobe.tmp'));
@@ -106,7 +106,7 @@ function caseInsensitiveTmp(): boolean {
  * lock; if the lock is already held, another worktree mutation is running concurrently → OVERLAP.
  */
 async function installGitShim(): Promise<{ logFile: string }> {
-  const dir = await tmp('maestro-shim-');
+  const dir = await tmp('megaswarm-shim-');
   const realGit = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
   const logFile = path.join(dir, 'log');
   const lockDir = path.join(dir, 'lock');
@@ -158,7 +158,7 @@ describe('open: start state and failure paths', () => {
     'reader open that fails after `worktree add` (custom root) leaves no worktree behind',
     async () => {
       const repo = await makeRepo();
-      const root = await tmp('maestro-wtroot-');
+      const root = await tmp('megaswarm-wtroot-');
       const exclude = path.join(repo, '.git', 'info', 'exclude');
       await fs.mkdir(path.dirname(exclude), { recursive: true });
       await fs.writeFile(exclude, '# read-only\n');
@@ -185,24 +185,24 @@ describe('open: start state and failure paths', () => {
       // context() needs nothing written (already excluded); linking node_modules must append and fails.
       const exclude = path.join(repo, '.git', 'info', 'exclude');
       await fs.mkdir(path.dirname(exclude), { recursive: true });
-      await fs.writeFile(exclude, '/.maestro/\n');
+      await fs.writeFile(exclude, '/.megaswarm/\n');
       await fs.chmod(exclude, 0o444);
       const iso = new Isolation({ repoDir: repo, runId: 'lf', symlinkNodeModules: true, log: () => {} });
       await expect(iso.open({ key: 'k:0', label: 'w', hash: H('5'), n: 0, writer: true })).rejects.toThrow(
         /EACCES|EPERM/,
       );
       expect(worktreeCount(repo)).toBe(1);
-      expect(await fs.readdir(path.join(repo, '.maestro', 'worktrees', 'lf'))).toEqual([]);
+      expect(await fs.readdir(path.join(repo, '.megaswarm', 'worktrees', 'lf'))).toEqual([]);
     },
   );
 
   it('open in a non-git directory rejects and creates nothing', async () => {
-    const dir = await tmp('maestro-iso-nogit-');
+    const dir = await tmp('megaswarm-iso-nogit-');
     const iso = new Isolation({ repoDir: dir, runId: 'ng', log: () => {} });
     await expect(iso.open({ key: 'k:0', hash: H('6'), n: 0, writer: false })).rejects.toThrow(
       /not a git repository/,
     );
-    expect(existsSync(path.join(dir, '.maestro'))).toBe(false);
+    expect(existsSync(path.join(dir, '.megaswarm'))).toBe(false);
   });
 });
 

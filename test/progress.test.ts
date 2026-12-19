@@ -80,7 +80,7 @@ describe('ProgressTree', () => {
     for (const e of RECORDED) tree.push(e);
     expect(tree.render()).toBe(
       [
-        'maestro: review-changes (run-1)',
+        'megaswarm: review-changes (run-1)',
         'budget: 1,240 / 500,000 output tokens (498,760 left)',
         '  · budget: total 500000, overrun ceiling 1012000',
         '  · 1 finding passed the vote',
@@ -105,7 +105,7 @@ describe('ProgressTree', () => {
     tree.push({ type: 'budget_tick', runId: R, spent: 5, total: null, remaining: Number.POSITIVE_INFINITY });
     tree.push({ type: 'agent_start', runId: R, id: 0, key: K(7) });
     expect(tree.render().split('\n')).toEqual([
-      'maestro: run-1',
+      'megaswarm: run-1',
       'budget: 5 output tokens spent (no limit)',
       '  · … 3 earlier log lines',
       '  · m3',
@@ -154,14 +154,14 @@ describe('attachTerminalProgress', () => {
     events.emit('event', RECORDED[2]);
     detach();
     expect(out).toHaveLength(2);
-    expect(out[0]).toBe('maestro: wf (run-1)\nbudget: 0 output tokens spent\nFind\n');
+    expect(out[0]).toBe('megaswarm: wf (run-1)\nbudget: 0 output tokens spent\nFind\n');
     // Second frame: cursor up over the 3 drawn lines, clear, redraw.
     expect(out[1]!.startsWith('\x1b[3F\x1b[J')).toBe(true);
     expect(out[1]).toContain('  … find:correctness');
   });
 
   it('follows a real run end to end', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'maestro-progress-'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-progress-'));
     try {
       const handle = run({
         cwd: dir,
@@ -220,7 +220,7 @@ describe('prompt-cache figures (v1.1)', () => {
   });
 
   it('run() logs total input against cache reads at the end of the run', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'maestro-cache-'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-cache-'));
     try {
       const runner = new FakeRunner(() => ({
         turns: 2,
@@ -258,7 +258,7 @@ describe('prompt-cache figures (v1.1)', () => {
   });
 
   it('run() logs no cache line when the runner reports no cache figures', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'maestro-cache-'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-cache-'));
     try {
       const handle = run({
         cwd: dir,

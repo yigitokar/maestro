@@ -33,7 +33,7 @@ afterEach(async () => {
 });
 
 async function makeRepo(): Promise<string> {
-  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-writers-')));
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-writers-')));
   dirs.push(dir);
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.name', 'Test');
@@ -118,7 +118,7 @@ describe('cached writer hand-offs', () => {
       branchName: branch,
     });
     expect(git(repo, 'show', `${branch}:attempt-1.txt`)).toBe('attempt-1.txt');
-    expect(git(repo, 'rev-parse', `refs/maestro/saved/${branch}/${tip}`)).toBe(tip);
+    expect(git(repo, 'rev-parse', `refs/megaswarm/saved/${branch}/${tip}`)).toBe(tip);
   });
 
   it('preserves manual commits before resetting a stale hand-off', async () => {
@@ -138,7 +138,7 @@ describe('cached writer hand-offs', () => {
     await expect(again.promise).resolves.toMatchObject({ branchName: branch });
     expect(runner.liveCalls).toBe(2);
     expect(git(repo, 'rev-parse', branch)).not.toBe(tip);
-    expect(git(repo, 'show', `refs/maestro/saved/${branch}/${tip}:manual.txt`)).toBe('manual edit');
+    expect(git(repo, 'show', `refs/megaswarm/saved/${branch}/${tip}:manual.txt`)).toBe('manual edit');
   });
 
   it('reserves the cached branch even when the writer has been relabeled', async () => {
@@ -172,7 +172,7 @@ describe('cached writer hand-offs', () => {
     await expect(rerun.promise).resolves.toMatchObject({ branchName: 'wf/fork/fix' });
     expect(runner.liveCalls).toBe(2);
     expect(git(repo, 'show', 'wf/fork/fix:A.txt')).toBe('A.txt');
-    expect(git(repo, 'for-each-ref', 'refs/maestro/saved')).toBe('');
+    expect(git(repo, 'for-each-ref', 'refs/megaswarm/saved')).toBe('');
   });
 
   it('reruns legacy writers without a recorded commit even when the branch still exists', async () => {
@@ -186,7 +186,7 @@ describe('cached writer hand-offs', () => {
     await writeFile(path.join(first.runDir, 'journal.jsonl'), `${JSON.stringify(row)}\n`);
     expect(await start(repo, { runner, resumeFromRunId: 'legacy' }).promise).toEqual(original);
     expect(runner.liveCalls).toBe(2);
-    expect(git(repo, 'rev-parse', `refs/maestro/saved/${branchName}/${commitSha}`)).toBe(commitSha);
+    expect(git(repo, 'rev-parse', `refs/megaswarm/saved/${branchName}/${commitSha}`)).toBe(commitSha);
   });
 });
 

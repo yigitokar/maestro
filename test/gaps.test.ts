@@ -29,7 +29,7 @@ afterEach(async () => {
   }
 });
 
-async function tmp(prefix = 'maestro-gaps-'): Promise<string> {
+async function tmp(prefix = 'megaswarm-gaps-'): Promise<string> {
   const d = await realpath(await mkdtemp(path.join(os.tmpdir(), prefix)));
   dirs.push(d);
   return d;
@@ -44,7 +44,7 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 async function makeRepo(): Promise<string> {
-  const dir = await tmp('maestro-gaps-repo-');
+  const dir = await tmp('megaswarm-gaps-repo-');
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.name', 'Test');
   git(dir, 'config', 'user.email', 'test@example.com');

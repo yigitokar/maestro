@@ -16,7 +16,7 @@ import {
   shellWords,
   WRITE_TOOL_NAMES,
 } from '../src/tools.js';
-import { MaestroError, type RunRequest, type ToolDef, type Usage } from '../src/types.js';
+import { MegaswarmError, type RunRequest, type ToolDef, type Usage } from '../src/types.js';
 
 // ---- scripted Messages API (no network) -----------------------------------------------------
 
@@ -94,7 +94,7 @@ function scripted(steps: Step[]) {
 
 let cwd: string;
 beforeAll(async () => {
-  cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-runner-edge-')));
+  cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-runner-edge-')));
   await fs.writeFile(path.join(cwd, 'notes.txt'), 'alpha\nbeta\n');
   await fs.writeFile(path.join(cwd, 'f.txt'), 'alpha\nbeta\n');
 });
@@ -312,7 +312,7 @@ describe('runner: turn cap boundary and refusal with a schema', () => {
 
 describe('buildTools and the runner: unknown names and the isolation rule', () => {
   it.each(['constructor', 'toString', 'hasOwnProperty', '__proto__'])(
-    'an Object.prototype name (%s) is not a tool → MaestroError unknown_tool',
+    'an Object.prototype name (%s) is not a tool → MegaswarmError unknown_tool',
     (name) => {
       let err: unknown;
       try {
@@ -320,8 +320,8 @@ describe('buildTools and the runner: unknown names and the isolation rule', () =
       } catch (e) {
         err = e;
       }
-      expect(err).toBeInstanceOf(MaestroError);
-      expect((err as MaestroError).code).toBe('unknown_tool');
+      expect(err).toBeInstanceOf(MegaswarmError);
+      expect((err as MegaswarmError).code).toBe('unknown_tool');
     },
   );
 
@@ -369,7 +369,7 @@ describe('read-only bash: cannot execute programs or write', () => {
       'rg --hostname-bin=./evil.sh a f.txt',
       'rg --hostname-bin=./evil.sh --hyperlink-format=default a f.txt',
     ])('end to end: the bash tool refuses %j and the program does not run', async (command) => {
-    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-runner-edge-rg-')));
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-runner-edge-rg-')));
     try {
       await fs.writeFile(path.join(dir, 'f.txt'), 'a\n');
       // An executable that already lives in the tree; running it leaves a marker file.
@@ -440,7 +440,7 @@ describe('read-only bash: cannot execute programs or write', () => {
   });
 
   it('a quoted "$(touch PWNED)" is a literal file name (no shell): nothing runs', async () => {
-    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-runner-edge-q-')));
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-runner-edge-q-')));
     try {
       const bash = buildTools(undefined, false).find((t) => t.name === 'bash')!;
       const ctx = { cwd: dir, signal: new AbortController().signal };
@@ -452,7 +452,7 @@ describe('read-only bash: cannot execute programs or write', () => {
   });
 
   it('a blocking read-only command is killed when the agent is aborted', async () => {
-    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-runner-edge-fifo-')));
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-runner-edge-fifo-')));
     try {
       execFileSync('mkfifo', [path.join(dir, 'pipe')]);
       const bash = buildTools(undefined, false).find((t) => t.name === 'bash')!;
@@ -478,7 +478,7 @@ describe('write tools: confinement, abort and git contention', () => {
   const tool = (n: string) => all.find((t) => t.name === n)!;
 
   beforeAll(async () => {
-    const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-runner-edge-git-')));
+    const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-runner-edge-git-')));
     repo = path.join(base, 'repo');
     outside = path.join(base, 'outside');
     await fs.mkdir(repo);
