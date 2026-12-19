@@ -13,21 +13,16 @@ The design and the contracts are in [docs/spec.md](docs/spec.md) (v0.3.2, writte
 
 ## Install
 
-Build Megaswarm from the repository with Node.js 22.18 or later. The first npm release under the new name is pending.
+Megaswarm requires Node.js 22.18 or later. Try the CLI with `npx megaswarm --help` or install it globally.
 
 ```bash
-git clone https://github.com/yigitokar/maestro.git megaswarm
-cd megaswarm
-npm ci
-npm run build
-npm pack
-npm install -g ./megaswarm-1.7.0.tgz
+npm install -g megaswarm
 megaswarm --help
 ```
 
-For Claude Code, see the [Quickstart](https://docs.careresearch.ai/megaswarm/quickstart).
+For the [Node.js API](https://docs.careresearch.ai/megaswarm/library), run `npm install megaswarm` in your project. For Claude Code, see the [Quickstart](https://docs.careresearch.ai/megaswarm/quickstart).
 
-If you work in this repository, the command is `node bin/megaswarm` after `npm install` and `npm run build`. The examples below use this form.
+The examples below use `node bin/megaswarm` to run a local build. Use `megaswarm` in its place after a global install. To build from source, run `npm ci` and `npm run build` in the repository.
 
 The package is ESM. Its model clients are the Anthropic TypeScript SDK (`@anthropic-ai/sdk`) and, for the Gemini runner, Google's `@google/genai`. It also brings `zod`, `acorn` and, for the MCP server, `@modelcontextprotocol/sdk`. The default Anthropic runner needs the `ANTHROPIC_API_KEY` environment variable. The Gemini runner needs `GEMINI_API_KEY` (or `GOOGLE_API_KEY`). The Codex runner uses the Codex CLI, installed and signed in. The Gateway runner uses `AI_GATEWAY_API_KEY` for Vercel AI Gateway. The OpenAI runner uses `OPENAI_API_KEY` and calls OpenAI over `fetch`, with no extra package. The tests and `--dry-run` never touch the network.
 
@@ -35,7 +30,7 @@ Runs are stored under `.megaswarm/` in the working directory (`runs/<runId>/`, `
 
 ### Upgrading from Maestro
 
-For an existing Node project, install the local tarball and import from `megaswarm`. Change `maestro` to `megaswarm` in scripts. If your MCP configuration uses `npx -y maestro-workflows`, replace that part with the installed command `megaswarm` and keep the runner flags.
+For an existing Node project, run `npm install megaswarm` and change imports from `maestro-workflows` to `megaswarm`. Update scripts to use the `megaswarm` command. In MCP configurations, replace `npx -y maestro-workflows` with `npx -y megaswarm` and keep the runner flags.
 
 Existing projects with only `.maestro/` keep using it for runs, workflows, custom tools and discussion settings. Leave it in place if you have active Git worktrees. When both directories exist, `.megaswarm/` takes precedence. Use `megaswarm runs --state-dir .maestro` to list the older runs.
 

@@ -4,10 +4,10 @@ description: "Call Megaswarm from your own Node program or agent harness."
 icon: "book"
 ---
 
-Megaswarm is an ES module. Follow the [build instructions](/megaswarm/getting-started#install) through `npm pack`. In your Node project, install the resulting archive, adjusting the path for your checkout.
+Megaswarm is an ES module for Node.js 22.18 or later. Install it in your project with npm.
 
 ```bash
-npm install ../megaswarm/megaswarm-1.7.0.tgz
+npm install megaswarm
 ```
 
 ## Running a workflow
