@@ -15,6 +15,10 @@
         "product": "Megaswarm",
         "description": "Multi-agent workflows",
         "icon": "diagram-project",
+        "thumbnail": {
+          "background": "/images/megaswarm-hundred-hands.jpg",
+          "appearance": "dark"
+        },
         "groups": [
           {
             "group": "Get started",
