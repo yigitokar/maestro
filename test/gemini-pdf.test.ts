@@ -75,7 +75,7 @@ describe('Gemini PDF inputs', () => {
   });
 
   it('sends ordered PDFs as document blocks before the prompt and keys the cache on their bytes', async () => {
-    const cwd = await mkdtemp(path.join(os.tmpdir(), 'maestro-gemini-pdfs-'));
+    const cwd = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-gemini-pdfs-'));
     dirs.push(cwd);
     const { client, calls } = mockClient(textReply('first'), textReply('updated'));
     const runner = new RoutingRunner({ gemini: new GeminiRunner({ client }) });
@@ -99,7 +99,7 @@ describe('Gemini PDF inputs', () => {
   });
 
   it('makes agent() throw at the call site for malformed pdfs', async () => {
-    const cwd = await mkdtemp(path.join(os.tmpdir(), 'maestro-gemini-pdfs-'));
+    const cwd = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-gemini-pdfs-'));
     dirs.push(cwd);
     const { client, calls } = mockClient();
     const script = `export const meta = { name: 'bad', description: 'bad pdfs' };

@@ -1,5 +1,5 @@
 // Journal trace (v1.1): the runner's tool calls and final text, journaled per row (64 KB blob rule) and
-// printed by `maestro show`. Scripted fetch and FakeRunner only; never the network.
+// printed by `megaswarm show`. Scripted fetch and FakeRunner only; never the network.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-trace-')));
+  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-trace-')));
   dirs.push(d);
   return d;
 }
@@ -179,7 +179,7 @@ describe('journal trace', () => {
   });
 });
 
-describe('maestro show', () => {
+describe('megaswarm show', () => {
   async function cli(argv: string[], cwd: string) {
     let stdout = '';
     let stderr = '';

@@ -26,7 +26,7 @@ import {
   type Usage,
 } from './types.js';
 
-/** Default Gemini model when `--runner gemini` is used without `--model` (or given Maestro's Claude default). */
+/** Default Gemini model when `--runner gemini` is used without `--model` (or given Megaswarm's Claude default). */
 export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 
 /** Structural client interface so callers and tests can inject a mock without subclassing GoogleGenAI. */
@@ -69,7 +69,7 @@ function finite(n: unknown): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-/** Maps Maestro `Effort` to Gemini `ThinkingLevel` (`minimal | low | medium | high`). */
+/** Maps Megaswarm `Effort` to Gemini `ThinkingLevel` (`minimal | low | medium | high`). */
 export function toGeminiThinkingLevel(effort: Effort | undefined): Interactions.ThinkingLevel | undefined {
   if (effort === undefined) return undefined;
   if (effort === 'low' || effort === 'medium' || effort === 'high') return effort;
@@ -79,7 +79,7 @@ export function toGeminiThinkingLevel(effort: Effort | undefined): Interactions.
 
 /**
  * Resolves the model ID to send to the Gemini API. Strips an optional `google/` prefix; when no
- * runner-level override was set and the request carries Maestro's default Claude ID, falls back to
+ * runner-level override was set and the request carries Megaswarm's default Claude ID, falls back to
  * `DEFAULT_GEMINI_MODEL`.
  */
 export function resolveGeminiModel(requestModel: string, override?: string): string {
@@ -91,7 +91,7 @@ export function resolveGeminiModel(requestModel: string, override?: string): str
   return stripped || DEFAULT_GEMINI_MODEL;
 }
 
-/** Converts Gemini Interactions usage to Maestro's `Usage` contract (uncached input + cache_read + total output). */
+/** Converts Gemini Interactions usage to Megaswarm's `Usage` contract (uncached input + cache_read + total output). */
 export function geminiUsageOf(u: Interactions.Usage | undefined): Usage {
   const totalIn = finite(u?.total_input_tokens);
   const cached = finite(u?.total_cached_tokens);

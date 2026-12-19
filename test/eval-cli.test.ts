@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await mkdtemp(path.join(os.tmpdir(), 'maestro-eval-cli-'));
+  const d = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-eval-cli-'));
   dirs.push(d);
   return d;
 }
@@ -59,7 +59,7 @@ describe('eval helpers', () => {
   });
 
   it('documents which model a live call is priced at', async () => {
-    const cliGuide = await readFile(new URL('../docs/maestro/cli.md', import.meta.url), 'utf8');
+    const cliGuide = await readFile(new URL('../docs/megaswarm/cli.md', import.meta.url), 'utf8');
     expect(cliGuide).toMatch(/prices each live call at the model its runner reported sending/);
     expect(cliGuide).toMatch(/no model was recorded[^.]*requested model/);
   });
@@ -134,7 +134,7 @@ return await Promise.all([agent('first', { model: args.model }), agent('second')
         { id: 'tiny2', args: ['small'] },
       ],
     });
-    const stored = await readEvalRecord(path.join(cwd, '.maestro'), record.evalId);
+    const stored = await readEvalRecord(path.join(cwd, '.megaswarm'), record.evalId);
     expect(stored.cases.map((c) => c.estimatedCostUsd)).toEqual([0.9, 0.000002, 0.000002]);
     expect(stored.summary.estimatedCostUsd).toBe(0.900003);
   });
@@ -152,7 +152,7 @@ return await Promise.all([agent('first', { model: args.model }), agent('second')
     await cached.promise;
     await rm(path.join(live.runDir, 'events.jsonl'));
     await writeFile(path.join(cached.runDir, 'events.jsonl'), '');
-    const diff = await diffEvalRuns(path.join(cwd, '.maestro'), live.runId, cached.runId);
+    const diff = await diffEvalRuns(path.join(cwd, '.megaswarm'), live.runId, cached.runId);
     expect(diff.tokens).toMatchObject({ totalA: 1_000_000, totalB: 0 });
     expect(diff.costUsd).toEqual({ costA: null, costB: 0, delta: null });
     expect(diff.cache).toMatchObject({ agentCallsA: 1, journalHitsA: 0, agentCallsB: 1, journalHitsB: 1 });
@@ -215,7 +215,7 @@ return await Promise.all([agent('first', { model: args.model }), agent('second')
         { id: 'reordered', args: { b: 2, a: 1 } },
       ],
     });
-    const diff = await diffEvalRuns(path.join(cwd, '.maestro'), before.evalId, after.evalId);
+    const diff = await diffEvalRuns(path.join(cwd, '.megaswarm'), before.evalId, after.evalId);
     expect(diff.cases.changed.map((c) => c.id)).toEqual(['args', 'expect', 'expected']);
     expect(diff.cases.fixed).toEqual([]);
     expect(diff.cases.regressions).toEqual([]);
@@ -223,7 +223,7 @@ return await Promise.all([agent('first', { model: args.model }), agent('second')
     expect(formatEvalDiff(diff)).toMatch(/Case Status Changes \([^\n]*3 changed/);
     expect(formatEvalDiff(diff)).toMatch(/### Changed[^\n]*[\s\S]*`expected`: pass → fail/);
     expect(formatEvalDiff(diff)).toContain(
-      `- \`expected\`: pass → fail (expected 0, got 1) · inspect: \`maestro inspect ${after.cases[2]!.runId} --compact\``,
+      `- \`expected\`: pass → fail (expected 0, got 1) · inspect: \`megaswarm inspect ${after.cases[2]!.runId} --compact\``,
     );
     const exitCode = await main(['eval', 'diff', before.evalId, after.evalId, '--fail-on-regression'], {
       cwd,
@@ -251,7 +251,7 @@ return await Promise.all([agent('first', { model: args.model }), agent('second')
       runner: new FakeRunner(),
       script: opts.script.replace("'old'", "'new'"),
     }).promise;
-    const stateDir = path.join(cwd, '.maestro');
+    const stateDir = path.join(cwd, '.megaswarm');
     expect((await diffEvalRuns(stateDir, old.runId, old.runId)).score.passedB).toBe(1);
     await rm(path.join(old.runDir, 'events.jsonl'));
     expect((await diffEvalRuns(stateDir, old.runId, old.runId)).score.passedB).toBe(0);
@@ -353,7 +353,7 @@ return await agent('v2-answer:' + ctx, { label: 'answer' });`;
     expect(v2.summary.promptCacheRatio).toBeNull();
     for (const c of v2.cases) expect(c.usage).toEqual(c.liveUsage);
 
-    const diff = await diffEvalRuns(path.join(cwd, '.maestro'), 'v1', 'v2');
+    const diff = await diffEvalRuns(path.join(cwd, '.megaswarm'), 'v1', 'v2');
     expect(diff.score.passedA).toBe(2);
     expect(diff.score.passedB).toBe(3);
     expect(diff.score.passedDelta).toBe(1);
@@ -369,11 +369,11 @@ return await agent('v2-answer:' + ctx, { label: 'answer' });`;
     expect(md).toContain('### Fixed (2)');
     expect(md).toContain('### Regressions (1)');
     expect(md).toContain('`case-4`');
-    expect(md).toContain('maestro inspect');
+    expect(md).toContain('megaswarm inspect');
     expect(md).toContain('[CACHE HIT] Ratio');
   });
 
-  it('supports CLI `maestro eval`, custom `--grader`, `maestro eval ls`, and `maestro eval diff --fail-on-regression`', async () => {
+  it('supports CLI `megaswarm eval`, custom `--grader`, `megaswarm eval ls`, and `megaswarm eval diff --fail-on-regression`', async () => {
     const cwd = await tmp();
     await writeFile(
       path.join(cwd, 'wf.js'),
@@ -451,7 +451,7 @@ return args.word === 'banana' ? 'wrong' : await agent('say ' + args.word, { labe
     expect(lsRes.stdout).toContain('candidate');
   });
 
-  it('can also diff two individual workflow runIds directly via `maestro eval diff`', async () => {
+  it('can also diff two individual workflow runIds directly via `megaswarm eval diff`', async () => {
     const cwd = await tmp();
     const rFail = run({
       cwd,
@@ -468,7 +468,7 @@ return args.word === 'banana' ? 'wrong' : await agent('say ' + args.word, { labe
     });
     await rOk.promise;
 
-    const diff = await diffEvalRuns(path.join(cwd, '.maestro'), 'single-v1', 'single-v2');
+    const diff = await diffEvalRuns(path.join(cwd, '.megaswarm'), 'single-v1', 'single-v2');
     expect(diff.kind).toBe('run');
     expect(diff.score.passedA).toBe(0);
     expect(diff.score.passedB).toBe(1);

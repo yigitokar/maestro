@@ -20,7 +20,7 @@ A runner is what executes one agent. Choose one with `--runner` or the `runner` 
 ## Claude
 
 ```bash
-maestro run review.js --model claude-sonnet-5-5
+megaswarm run review.js --model claude-sonnet-5-5
 ```
 
 The run's model defaults to `claude-opus-5-5`. Set it with `--model`, or per agent with `opts.model`.
@@ -38,7 +38,7 @@ When an agent has a `schema`, the runner has three ways to get the answer. Choos
 | Mode | How it works |
 |---|---|
 | `two-stage` (default) | The agent works and answers in prose. A second request then asks for the answer in the schema. |
-| `submit-tool` | The agent gets one more tool, `__maestro_submit_result`, and hands in its answer by calling it. There is no second request. |
+| `submit-tool` | The agent gets one more tool, `__megaswarm_submit_result`, and hands in its answer by calling it. There is no second request. |
 | `single-stage` | The schema is applied to the agent's own requests. There is no second request, but everything the agent writes must fit the schema. |
 
 `two-stage` pays for the agent's whole transcript a second time, uncached. In a small measurement on one review task the other two modes cost about 30% less. The default has not changed because answer quality has not been compared yet; the measurement is in the project's [decision notes](https://github.com/yigitokar/maestro/blob/main/docs/decisions.md) (in Turkish).
@@ -46,23 +46,23 @@ When an agent has a `schema`, the runner has three ways to get the answer. Choos
 ## Codex
 
 ```bash
-maestro run review.js --runner codex --concurrency 4
+megaswarm run review.js --runner codex --concurrency 4
 ```
 
-Each agent is its own Codex process, so memory use grows with `--concurrency`. Normal workflow calls use `codex app-server`, which accepts live instructions through `turn/steer` and reports tool activity and token usage. The app-server is an experimental part of the Codex CLI. If the installed CLI does not have it, Maestro says so in the log and runs the agents with `codex exec`; they work as before but cannot receive live messages (`canMessage: false`). A delivered message means Codex accepted it for the active turn; a message racing with completion can fail.
+Each agent is its own Codex process, so memory use grows with `--concurrency`. Normal workflow calls use `codex app-server`, which accepts live instructions through `turn/steer` and reports tool activity and token usage. The app-server is an experimental part of the Codex CLI. If the installed CLI does not have it, Megaswarm says so in the log and runs the agents with `codex exec`; they work as before but cannot receive live messages (`canMessage: false`). A delivered message means Codex accepted it for the active turn; a message racing with completion can fail.
 
 Direct `CodexRunner.run()` calls without the host message hook use legacy `codex exec`. The `ignoreUserConfig` and exec-only `extraArgs` options also retain that transport. These calls still report available activity but cannot accept messages (`canMessage: false`).
 
 How Codex agents differ from Claude agents:
 
-- **Model.** The order is: the model given to `new CodexRunner({ model })`, then the run's or agent's model, then your Codex configuration's default. A model name starting with `claude-` is never sent to Codex, so Maestro's default model does not override your Codex default.
+- **Model.** The order is: the model given to `new CodexRunner({ model })`, then the run's or agent's model, then your Codex configuration's default. A model name starting with `claude-` is never sent to Codex, so Megaswarm's default model does not override your Codex default.
 - **Effort.** `low`, `medium`, `high` and `xhigh` pass through. `max` is sent as `xhigh`. Without an effort, your Codex default applies.
-- **Tools.** Codex uses its own shell tools in place of Maestro's built-ins. A read-only agent runs in Codex's `read-only` sandbox, an isolated agent in `workspace-write`.
-- **Your own tools.** Custom tools are served to Codex through a temporary MCP server named `maestro_tools`, and Codex calls them without asking for approval. The tool code runs in Maestro's process. Turn this off with `new CodexRunner({ customToolsMcp: false })`.
-- **Commits.** A Codex agent does not commit: its sandbox keeps `.git` read-only. After a successful isolated agent, the runner commits the changes itself with your git identity and a message that starts with `maestro(codex): `. A failed agent is not committed, and its worktree is kept.
+- **Tools.** Codex uses its own shell tools in place of Megaswarm's built-ins. A read-only agent runs in Codex's `read-only` sandbox, an isolated agent in `workspace-write`.
+- **Your own tools.** Custom tools are served to Codex through a temporary MCP server named `megaswarm_tools`, and Codex calls them without asking for approval. The tool code runs in Megaswarm's process. Turn this off with `new CodexRunner({ customToolsMcp: false })`.
+- **Commits.** A Codex agent does not commit: its sandbox keeps `.git` read-only. After a successful isolated agent, the runner commits the changes itself with your git identity and a message that starts with `megaswarm(codex): `. A failed agent is not committed, and its worktree is kept.
 - **Structured answers.** There is one attempt, with no second try.
 - **Limits.** The per-turn and per-request limits of the Claude runner do not apply. App-server cumulative token updates are reported as deltas; legacy exec reports usage on turn completion, which can cover several model calls.
-- **Clean subagents ("dry mode").** By default, each Codex agent runs with the MCP servers of your Codex configuration switched off and with ambient Codex features disabled (`plugins`, `apps`, `browser_use`, `computer_use`, `image_generation`, `in_app_browser`, `skill_search`, `multi_agent`, and related plugin/skill flags) via `-c features.<name>=false`. This keeps startup fast, keeps your MCP servers out of the agents, and stops Codex from spawning nested agents outside Maestro's budget. The servers are switched off by name (`-c mcp_servers.<name>.enabled=false`), because Codex merges `-c mcp_servers={}` into your configuration and removes nothing. The runner reads the names from `codex mcp list --json` once and reuses them for a few minutes; that delays the first agent by a couple of seconds. If the list cannot be read, the agents run with your servers and the run log says so. A server whose name contains a dot or `=` cannot be switched off this way and stays on, which the run log also says. Maestro's own `maestro_tools` bridge stays on. Pass `minimal: false` to `new CodexRunner({ minimal: false })` to inherit your full Codex MCP and feature configuration.
+- **Clean subagents ("dry mode").** By default, each Codex agent runs with the MCP servers of your Codex configuration switched off and with ambient Codex features disabled (`plugins`, `apps`, `browser_use`, `computer_use`, `image_generation`, `in_app_browser`, `skill_search`, `multi_agent`, and related plugin/skill flags) via `-c features.<name>=false`. This keeps startup fast, keeps your MCP servers out of the agents, and stops Codex from spawning nested agents outside Megaswarm's budget. The servers are switched off by name (`-c mcp_servers.<name>.enabled=false`), because Codex merges `-c mcp_servers={}` into your configuration and removes nothing. The runner reads the names from `codex mcp list --json` once and reuses them for a few minutes; that delays the first agent by a couple of seconds. If the list cannot be read, the agents run with your servers and the run log says so. A server whose name contains a dot or `=` cannot be switched off this way and stays on, which the run log also says. Megaswarm's own `megaswarm_tools` bridge stays on. Pass `minimal: false` to `new CodexRunner({ minimal: false })` to inherit your full Codex MCP and feature configuration.
 - **Configuration.** The rest of your Codex configuration file is read as usual: model, providers, sandbox and approval settings. Pass `ignoreUserConfig: true` to the runner to skip the file; your MCP servers are then not listed, since none are loaded.
 
 An agent's result requires a completed turn and valid final output. App-server is closed deliberately after completion; legacy exec additionally requires a successful process exit and no subsequent failure. Public progress is not a final answer. Stopping a run also stops the processes Codex started.
@@ -72,8 +72,8 @@ An agent's result requires a completed turn and valid final output. App-server i
 Set `AI_GATEWAY_API_KEY` in the process environment, then select a model:
 
 ```bash
-maestro run review.js --runner gateway --model openai/gpt-5.4
-maestro mcp --runner gateway --model openai/gpt-5.4
+megaswarm run review.js --runner gateway --model openai/gpt-5.4
+megaswarm mcp --runner gateway --model openai/gpt-5.4
 ```
 
 Use the exact `provider/model` ID from the [live catalog](https://ai-gateway.vercel.sh/v1/models). Gateway has no implicit model default: set `--model` or provide `opts.model` on every agent. Direct Claude model names are not converted to Gateway IDs.
@@ -96,7 +96,7 @@ Schema answers default to `submit-tool`, which returns the result through a sche
 When using the MCP server from Codex, make `AI_GATEWAY_API_KEY` available in Codex's environment and register it:
 
 ```bash
-codex mcp add maestro -- npx -y maestro-workflows mcp --runner gateway --model openai/gpt-5.4
+codex mcp add megaswarm -- megaswarm mcp --runner gateway --model openai/gpt-5.4
 ```
 
 The host remains Codex, while workflow agents are billed through Gateway. Gateway mode sends every agent to Gateway; `auto` routes only between direct Claude, Gemini and Codex.
@@ -106,17 +106,17 @@ The host remains Codex, while workflow agents are billed through Gateway. Gatewa
 Set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), then run with `--runner gemini`:
 
 ```bash
-maestro run review.js --runner gemini --model gemini-4-hydrogen
-maestro mcp --runner gemini --model gemini-4-carbon
+megaswarm run review.js --runner gemini --model gemini-4-hydrogen
+megaswarm mcp --runner gemini --model gemini-4-carbon
 ```
 
 `GeminiRunner` uses the official `@google/genai` Interactions API with client-side step history (`store: false` by default), preserving thought signatures across turns while keeping repo contents off remote retention.
 
-- **Model.** Defaults to `gemini-4-hydrogen` when `--model` is omitted (Maestro's Claude default is ignored, like Codex). Supports `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`, `gemma-4-31b-it`, and strips an optional `google/` prefix.
+- **Model.** Defaults to `gemini-4-hydrogen` when `--model` is omitted (Megaswarm's Claude default is ignored, like Codex). Supports `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`, `gemma-4-31b-it`, and strips an optional `google/` prefix.
 - **Effort.** `low`, `medium` and `high` map directly to Gemini `thinking_level`; `xhigh` and `max` map to `high`.
 - **Structured answers.** Supports `two-stage` (default), `submit-tool`, and `single-stage` via `--structured-mode` or `new GeminiRunner({ structuredMode })`.
 - **PDF input.** A node's `pdfs` option sends PDF documents inline. See [PDF documents](#pdf-documents).
-- **Tools, isolation, live messages, usage.** Built-in read/write tools, custom `.maestro/tools/*.js`, worktree commit reminders, live follow-up instructions (`canMessage: true`), and per-turn cached input and thought token accounting all follow the Claude runner.
+- **Tools, isolation, live messages, usage.** Built-in read/write tools, custom `.megaswarm/tools/*.js`, worktree commit reminders, live follow-up instructions (`canMessage: true`), and per-turn cached input and thought token accounting all follow the Claude runner.
 
 ### PDF documents
 
@@ -128,7 +128,7 @@ To compare two PDFs, encode their bytes into a JSON argument file. The file can 
 node --input-type=module -e 'import { readFileSync } from "node:fs";
   console.log(JSON.stringify({ pdfs: process.argv.slice(1).map(p => readFileSync(p).toString("base64")) }))' \
   original.pdf revised.pdf > reports.json
-maestro run compare.js --runner auto --args-file reports.json
+megaswarm run compare.js --runner auto --args-file reports.json
 ```
 
 ```js
@@ -140,7 +140,7 @@ return agent('List the material changes from the first report to the second.', {
 ```
 
 - **Cache.** The documents' contents and order are part of the cache key, so replacing a PDF makes that node run again on resume.
-- **Storage.** Like any workflow argument, the documents are saved in the run directory's `args.json`. The journal keys on a hash of them, and a failed node keeps its full call, documents included, for `maestro inspect`.
+- **Storage.** Like any workflow argument, the documents are saved in the run directory's `args.json`. The journal keys on a hash of them, and a failed node keeps its full call, documents included, for `megaswarm inspect`.
 - **Other runners.** Claude, Codex, Vercel AI Gateway and OpenAI nodes fail with `PDF inputs require the Gemini runner`. With `--runner auto`, give the node a `gemini-*` model.
 - **Validation.** `agent()` throws at the call site when `pdfs` is not an array of base64 strings, for example when it is given a file path.
 
@@ -149,11 +149,11 @@ return agent('List the material changes from the first report to the second.', {
 Set `OPENAI_API_KEY` in the process environment, then select a model:
 
 ```bash
-maestro run review.js --runner openai --model gpt-6.2-astra
-maestro mcp --runner openai --model gpt-6.2-astra
+megaswarm run review.js --runner openai --model gpt-6.2-astra
+megaswarm mcp --runner openai --model gpt-6.2-astra
 ```
 
-Agents call the [OpenAI Responses API](https://platform.openai.com/docs/api-reference/responses) with your key and are billed to your OpenAI account. No Vercel account and no Codex CLI are involved, and agents use Maestro's own tools, the same as Claude agents.
+Agents call the [OpenAI Responses API](https://platform.openai.com/docs/api-reference/responses) with your key and are billed to your OpenAI account. No Vercel account and no Codex CLI are involved, and agents use Megaswarm's own tools, the same as Claude agents.
 
 The model has no default: set `--model` or `opts.model` on every agent. A Gateway-style ID such as `openai/gpt-6.2-astra` is accepted and sent as `gpt-6.2-astra`. A Claude or other provider's model is rejected. In library calls, use `run({ model, runner: new OpenAIRunner() })`; `new OpenAIRunner({ apiKey })` overrides the environment key, and `baseURL` points it at another server that speaks the Responses API.
 
@@ -170,7 +170,7 @@ Limits, live follow-up messages, the writer's commit reminder and the one contin
 ## Claude, Gemini and Codex in one run
 
 ```bash
-maestro run review.js --runner auto
+megaswarm run review.js --runner auto
 ```
 
 With `auto`, each agent goes to a runner by its model name:
@@ -190,7 +190,7 @@ All three runners share one journal, one concurrency limit, one budget and one w
 In a library you can supply your own rule:
 
 ```ts
-import { RoutingRunner, run } from 'maestro-workflows';
+import { RoutingRunner, run } from 'megaswarm';
 
 const runner = new RoutingRunner({
   route: (model) => (model.startsWith('gemini-') ? 'gemini' : model.startsWith('claude-') ? 'anthropic' : 'codex'),

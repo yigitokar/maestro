@@ -15,7 +15,7 @@ import { READ_TOOL_NAMES, WRITE_TOOL_NAMES } from './tools.js';
 import {
   type AgentRunner,
   type EntryStatus,
-  MaestroError,
+  MegaswarmError,
   type RunRequest,
   type RunResult,
   type ToolDef,
@@ -23,10 +23,10 @@ import {
   type Usage,
 } from './types.js';
 import { addUsage } from './usage.js';
-import { MAESTRO_VERSION } from './version.js';
+import { MEGASWARM_VERSION } from './version.js';
 
 /**
- * Codex CLI features disabled by default for clean-context Maestro subagents ("dry mode").
+ * Codex CLI features disabled by default for clean-context Megaswarm subagents ("dry mode").
  * Passed via `-c features.<name>=false` (never `--disable <name>`) so unknown or removed
  * feature names never abort startup across Codex CLI versions.
  */
@@ -65,7 +65,7 @@ export interface CodexRunnerOptions {
   /**
    * Run Codex subagents in minimal ("dry") mode: switches off the MCP servers of the user's Codex
    * configuration and disables plugins, apps, browser/computer use, image generation, skill search,
-   * and nested multi-agent spawning (default `true`). Maestro's own `maestro_tools` custom-tool
+   * and nested multi-agent spawning (default `true`). Megaswarm's own `megaswarm_tools` custom-tool
    * bridge is left on. The servers are listed with `codex mcp list --json`, at most once every few
    * minutes per runner; if that fails the agents still run, with the user's servers, and the run log
    * says so. Set `false` to inherit the user's full Codex MCP and feature configuration.
@@ -89,14 +89,14 @@ const STDERR_CHARS = 500;
 const PIPE_CLOSE_GRACE_MS = 100;
 const CODEX_COMMIT_INSTRUCTION =
   'Do not run git commit or git_commit: the Codex sandbox makes .git read-only. ' +
-  'Leave your changes in the working tree; Maestro commits them when you finish successfully.';
-const BRIDGE_MCP_SERVER = 'maestro_tools';
+  'Leave your changes in the working tree; Megaswarm commits them when you finish successfully.';
+const BRIDGE_MCP_SERVER = 'megaswarm_tools';
 const MCP_LIST_TIMEOUT_MS = 15_000;
 /** How long one listing of the user's MCP servers is reused; a long-lived runner then notices changes. */
 const MCP_LIST_TTL_MS = 5 * 60_000;
 // Stand-ins for a switched-off server's transport. Codex never starts or contacts a disabled server.
-const DISABLED_MCP_COMMAND = 'maestro-disabled';
-const DISABLED_MCP_URL = 'http://maestro-disabled.invalid';
+const DISABLED_MCP_COMMAND = 'megaswarm-disabled';
+const DISABLED_MCP_URL = 'http://megaswarm-disabled.invalid';
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -348,14 +348,14 @@ export class CodexRunner implements AgentRunner {
   async run(req: RunRequest): Promise<RunResult> {
     const writers = req.tools.filter((t) => t.write).map((t) => t.name);
     if (writers.length > 0 && !req.isolated) {
-      throw new MaestroError(
+      throw new MegaswarmError(
         `write tools (${writers.join(', ')}) require isolation: 'worktree'`,
         'write_tool_without_isolation',
       );
     }
     const bridgeEnabled = this.opts.customToolsMcp !== false;
     if (!bridgeEnabled && req.board !== undefined) {
-      throw new MaestroError(
+      throw new MegaswarmError(
         'Shared boards require the Codex custom tool bridge (customToolsMcp: true).',
         'tool_invalid',
       );
@@ -380,7 +380,7 @@ export class CodexRunner implements AgentRunner {
         );
       }
 
-      tempDir = await mkdtemp(path.join(os.tmpdir(), 'maestro-codex-'));
+      tempDir = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-codex-'));
       const outputPath = path.join(tempDir, 'last.txt');
       const wantsLive = !!(req.registerMessageHandler || req.boardNotices);
       let live = wantsLive && !this.opts.ignoreUserConfig && !this.opts.extraArgs?.length;
@@ -423,7 +423,7 @@ export class CodexRunner implements AgentRunner {
       let prompt = `System instructions:\n${system}\n\nTask:\n${req.prompt}`;
       if (req.isolated && system === req.system) prompt += `\n\n${CODEX_COMMIT_INSTRUCTION}`;
       if (customTools.length > 0 && bridgeEnabled) {
-        prompt += `\n\nCustom tools available via the maestro_tools MCP server: ${customTools.map((t) => t.name).join(', ')}.`;
+        prompt += `\n\nCustom tools available via the megaswarm_tools MCP server: ${customTools.map((t) => t.name).join(', ')}.`;
       }
       const minimalArgs = minimal
         ? [...CODEX_MINIMAL_CONFIG_ARGS, ...(mcpDisable ? await orAborted(mcpDisable, req.signal) : [])]
@@ -468,7 +468,7 @@ export class CodexRunner implements AgentRunner {
             model,
             schema,
             killGraceMs: this.opts.killGraceMs ?? 1_000,
-            clientVersion: MAESTRO_VERSION,
+            clientVersion: MEGASWARM_VERSION,
             ...(this.opts.steerTimeoutMs !== undefined ? { steerTimeoutMs: this.opts.steerTimeoutMs } : {}),
             onEvent: (event) => st.line(JSON.stringify(event)),
             onUsage: (usage) => st.addUsageDelta(usage),
@@ -532,7 +532,7 @@ export class CodexRunner implements AgentRunner {
           if (stdout.trim()) {
             await execFileAsync('git', ['add', '-A'], gitOptions);
             const firstLine = req.prompt.split(/\r?\n/, 1)[0]!.trim();
-            const message = `maestro(codex): ${firstLine}`.slice(0, 72).trimEnd();
+            const message = `megaswarm(codex): ${firstLine}`.slice(0, 72).trimEnd();
             await execFileAsync('git', ['commit', '-m', message], gitOptions);
           }
         } catch (error) {

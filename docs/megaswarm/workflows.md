@@ -4,7 +4,7 @@ description: "The script API: agent, parallel, pipeline, phase, log, args, budge
 icon: "code"
 ---
 
-A workflow is one JavaScript file. Maestro runs it in a restricted context: the script sees JavaScript's built-ins and the functions on this page, and nothing else. `process`, `require`, `fetch`, `console` and `setTimeout` are not defined.
+A workflow is one JavaScript file. Megaswarm runs it in a restricted context: the script sees JavaScript's built-ins and the functions on this page, and nothing else. `process`, `require`, `fetch`, `console` and `setTimeout` are not defined.
 
 The script body is async. `await` and a top-level `return` are allowed, and the returned value is the result of the run.
 
@@ -29,7 +29,7 @@ export const meta = {
 | `maxAgents` | Optional. A hard cap on agents started over the whole run. Default 1000. |
 | `whenToUse` | Optional. A note for whoever picks the workflow. |
 
-The block must be a pure literal: no variables, function calls, spreads or template strings with expressions. Maestro reads it without running the script. An unknown key, such as a misspelled `maxAgent`, is ignored and reported in the log when the run starts.
+The block must be a pure literal: no variables, function calls, spreads or template strings with expressions. Megaswarm reads it without running the script. An unknown key, such as a misspelled `maxAgent`, is ignored and reported in the log when the run starts.
 
 ## The functions
 
@@ -46,7 +46,7 @@ The block must be a pure literal: no variables, function calls, spreads or templ
 
 ### `agent(prompt, opts?)`
 
-Starts one agent with a clean context. By default, data moves between agents through your script. Agents can opt into a [shared message board](/maestro/agents-and-tools#shared-message-boards) to exchange findings while they work.
+Starts one agent with a clean context. By default, data moves between agents through your script. Agents can opt into a [shared message board](/megaswarm/agents-and-tools#shared-message-boards) to exchange findings while they work.
 
 ```js
 const summary = await agent('Summarize what src/journal.ts does.')
@@ -57,7 +57,7 @@ const found = await agent('List the exported functions of src/journal.ts.', {
 })
 ```
 
-The options are described in [Agents and tools](/maestro/agents-and-tools).
+The options are described in [Agents and tools](/megaswarm/agents-and-tools).
 
 ### `parallel(thunks)`
 
@@ -92,11 +92,11 @@ Use `pipeline` when each item has its own chain of steps. Use `parallel` when yo
 
 Runs another workflow as a child and returns its result. The child shares the parent's concurrency limit, agent count and budget. Nesting goes one level deep: calling `workflow()` inside a child is an error. The child's own `meta.maxAgents` is not applied.
 
-A name resolves to `.maestro/workflows/<name>.js`.
+A name resolves to `.megaswarm/workflows/<name>.js`.
 
 ## When a call returns null and when it throws
 
-Maestro separates two kinds of failure. Something that went wrong with one agent gives you `null`, so the rest of the run can go on. A mistake in the script or its configuration throws, so you find out.
+Megaswarm separates two kinds of failure. Something that went wrong with one agent gives you `null`, so the rest of the run can go on. A mistake in the script or its configuration throws, so you find out.
 
 | Situation | Result |
 |---|---|
@@ -134,10 +134,10 @@ If you need a timestamp, pass it in `args`: `new Date(args.ts)` works.
 
 ## Patterns
 
-**Find, then verify.** Finders propose, skeptics try to refute, and only what survives is kept. The first workflow in [Getting started](/maestro/getting-started) does this.
+**Find, then verify.** Finders propose, skeptics try to refute, and only what survives is kept. The first workflow in [Getting started](/megaswarm/getting-started) does this.
 
 **Loop until dry.** Ask for new items, give the next agent the list so far, and stop after a round that adds nothing. `examples/workflows/find-edge-cases.js` does this.
 
-**Fan out writers.** Several isolated agents each change code on their own branch, and one coordinator collects the branches. `examples/workflows/fanout-writers.js` does this; see [Agents and tools](/maestro/agents-and-tools).
+**Fan out writers.** Several isolated agents each change code on their own branch, and one coordinator collects the branches. `examples/workflows/fanout-writers.js` does this; see [Agents and tools](/megaswarm/agents-and-tools).
 
 **Put limits in code.** Do not ask an agent to "stay under 10 agents". Set `maxAgents` and a budget.

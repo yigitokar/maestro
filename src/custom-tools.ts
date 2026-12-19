@@ -8,7 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertSatisfiableSchema } from './schema.js';
 import { READ_TOOL_NAMES, WRITE_TOOL_NAMES } from './tools.js';
-import { MaestroError, type ToolDef } from './types.js';
+import { MegaswarmError, type ToolDef } from './types.js';
 
 /** Custom tools by name. Built-in names never appear here (makeToolRegistry rejects them). */
 export type ToolRegistry = ReadonlyMap<string, ToolDef>;
@@ -27,7 +27,7 @@ function isObject(v: unknown): v is Obj {
 }
 
 function invalid(where: string, why: string): never {
-  throw new MaestroError(`tool_invalid: ${where}: ${why}`, 'tool_invalid');
+  throw new MegaswarmError(`tool_invalid: ${where}: ${why}`, 'tool_invalid');
 }
 
 /**
@@ -101,7 +101,7 @@ export function makeToolRegistry(entries: Array<{ tool: unknown; where: string }
 /**
  * The definitions in `dir`: every *.js / *.mjs file directly inside it, in name order, except names
  * starting with "_" or "." (helpers a tool file may import). A missing directory has none. The import
- * URL carries the file's mtime, so a long-lived process (maestro mcp) picks up an edited tool file.
+ * URL carries the file's mtime, so a long-lived process (megaswarm mcp) picks up an edited tool file.
  */
 export async function loadToolsDir(dir: string): Promise<Array<{ tool: unknown; where: string }>> {
   let names: string[];

@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 async function temp() {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), 'maestro-live-'));
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-live-'));
   dirs.push(cwd);
   return cwd;
 }
@@ -179,7 +179,7 @@ return await parallel([() => agent('first'), () => agent('second')]);`,
 
   it('CLI show displays the last recorded live snapshot and clears it after run completion', async () => {
     const cwd = await temp();
-    const runDir = path.join(cwd, '.maestro', 'runs', 'recorded');
+    const runDir = path.join(cwd, '.megaswarm', 'runs', 'recorded');
     await mkdir(runDir, { recursive: true });
     await writeFile(path.join(runDir, 'journal.jsonl'), '');
     const control = new AgentControl(

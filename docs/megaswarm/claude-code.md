@@ -1,23 +1,23 @@
 ---
 title: "Claude Code"
-description: "Use Maestro from Claude Code through its MCP server."
+description: "Use Megaswarm from Claude Code through its MCP server."
 icon: "plug"
 ---
 
-Maestro ships an MCP server. With it connected, Claude Code can write a workflow script, start it, and collect the result while you keep working.
+Megaswarm ships an MCP server. With it connected, Claude Code can write a workflow script, start it, and collect the result while you keep working.
 
 ## Set up
 
-Add the server. `npx` downloads Maestro from npm the first time it runs:
+[Install Megaswarm](/megaswarm/getting-started#install), then register its MCP server with Claude Code.
 
 ```bash
-claude mcp add --scope user maestro -- npx -y maestro-workflows mcp
+claude mcp add --scope user megaswarm -- megaswarm mcp
 ```
 
 The server carries the guide that teaches Claude how to write scripts: Claude reads it with the `WorkflowGuide` tool before its first script. You can also add the same guide as a skill, available in every project. This is optional:
 
 ```bash
-mkdir -p ~/.claude/skills/maestro-workflow-authoring && curl -fsSL https://raw.githubusercontent.com/yigitokar/maestro/main/skill/SKILL.md -o ~/.claude/skills/maestro-workflow-authoring/SKILL.md
+mkdir -p ~/.claude/skills/megaswarm-workflow-authoring && curl -fsSL https://raw.githubusercontent.com/yigitokar/maestro/main/skill/SKILL.md -o ~/.claude/skills/megaswarm-workflow-authoring/SKILL.md
 ```
 
 With the default runner the server uses the `ANTHROPIC_API_KEY` in Claude Code's environment, and the agents' cost is billed to that key. To run agents on your Codex plan instead, add `--runner codex` to the server command.
@@ -41,7 +41,7 @@ Takes exactly one of:
 
 - `script`: the script text,
 - `scriptPath`: a path to a script file,
-- `name`: a workflow saved as `.maestro/workflows/<name>.js`.
+- `name`: a workflow saved as `.megaswarm/workflows/<name>.js`.
 
 And optionally:
 
@@ -72,7 +72,7 @@ Takes:
 - `format`: `markdown` (default) or `json`.
 - `cwd`: the directory the run was started in, if it was started with a `cwd`.
 
-It reads the run from disk, so it works for a finished run, a running one, and a run from an earlier session. For board participants the report includes their board, recent untrusted posts, readers and notice limits. Use `full: true` to include all posts on the relevant boards. For a failed agent the report names the node to pass as `from` to `WorkflowReplay`. The library form is [`inspectRun()`](/maestro/library#inspecting-a-run).
+It reads the run from disk, so it works for a finished run, a running one, and a run from an earlier session. For board participants the report includes their board, recent untrusted posts, readers and notice limits. Use `full: true` to include all posts on the relevant boards. For a failed agent the report names the node to pass as `from` to `WorkflowReplay`. The library form is [`inspectRun()`](/megaswarm/library#inspecting-a-run).
 
 ### `WorkflowReplay`
 
@@ -82,11 +82,11 @@ Takes:
 - `from`: the node to run live from: a label or key prefix that matches one agent, `#index`, or `phase:<title>` for the first agent in that phase. Omit it to copy all eligible `ok` calls.
 - `script` or `scriptPath`: at most one, an edited script. Without either, the source run's script is reused. `scriptPath` is resolved against `cwd`.
 - `args`: the script's arguments, as a JSON string. Without it, the source run's arguments are reused.
-- `cwd`: the directory the source run was started in. The source run is looked up under `<cwd>/.maestro`.
+- `cwd`: the directory the source run was started in. The source run is looked up under `<cwd>/.megaswarm`.
 
 It returns at once with `{ runId, forkedFrom, from, seededAgents, invalidatedAgents, scriptPath, status: 'started' }`. The new run is a normal run: collect it with `WorkflowResult` and control it with `WorkflowStop`, `WorkflowSkip` and `WorkflowMessage`. An unknown or ambiguous `from`, a missing source run, or a script that does not parse returns an error result at once; nothing starts.
 
-Cached agents before `from` cost no tokens. [Board participants](/maestro/agents-and-tools#shared-message-boards) always run live, including before `from`. In an edited script, an agent whose prompt or options changed runs live. See [`maestro replay`](/maestro/cli#maestro-replay) and [`replay()`](/maestro/library#replaying-a-run).
+Cached agents before `from` cost no tokens. [Board participants](/megaswarm/agents-and-tools#shared-message-boards) always run live, including before `from`. In an edited script, an agent whose prompt or options changed runs live. See [`megaswarm replay`](/megaswarm/cli#megaswarm-replay) and [`replay()`](/megaswarm/library#replaying-a-run).
 
 ### `WorkflowMessage`
 
@@ -100,21 +100,21 @@ The response contains `{ runId, agentId, message: { id, status: "queued", queued
 
 Anthropic agents receive instructions before their next safe model request, preserving tools already in progress. Codex app-server agents use live steering. Queued agents and runners without this capability report `canMessage: false`. Each agent accepts at most 32 messages, each at most 16,000 characters. Only the server that owns the run can send them.
 
-Messages are recorded in the journal and event log, so keep credentials out. Successful steered results are reused on resume with an explicit log. Put durable instructions in the workflow prompt when changing them. See [Runners](/maestro/runners) for transport limitations.
+Messages are recorded in the journal and event log, so keep credentials out. Successful steered results are reused on resume with an explicit log. Put durable instructions in the workflow prompt when changing them. See [Runners](/megaswarm/runners) for transport limitations.
 
 ## Working on another repository
 
 A run normally works in the directory the session was opened in. The `cwd` input moves it:
 
 - Agents work in that directory, and writers branch from its git repository.
-- The run is stored under `<cwd>/.maestro`.
+- The run is stored under `<cwd>/.megaswarm`.
 - `scriptPath` is resolved against it.
 
 This lets one session work on any repository. Prefer giving a worktree of the repository over a checkout someone is using. When you resume, pass the same `cwd`, or the run is not found.
 
 ## Server options
 
-The server takes `--cwd`, `--state-dir`, `--tools-dir`, `--budget`, `--concurrency`, `--model`, `--runner`, `--structured-mode` and `--dry-run`. See [Command line](/maestro/cli).
+The server takes `--cwd`, `--state-dir`, `--tools-dir`, `--budget`, `--concurrency`, `--model`, `--runner`, `--structured-mode` and `--dry-run`. See [Command line](/megaswarm/cli).
 
 `--budget` is one pool for the session: all runs the server starts spend from the same budget.
 
@@ -122,12 +122,12 @@ The server ends when Claude Code disconnects or exits. Runs in progress are stop
 
 ## Your own tools
 
-The `Workflow` tool's description lists the custom tools found in `.maestro/tools/`, so the model writing a script knows their names. See [Agents and tools](/maestro/agents-and-tools).
+The `Workflow` tool's description lists the custom tools found in `.megaswarm/tools/`, so the model writing a script knows their names. See [Agents and tools](/megaswarm/agents-and-tools).
 
 ## Watching a run
 
 The timeline works for runs started through the server too:
 
 ```bash
-maestro viz <runId> --cwd <repo>
+megaswarm viz <runId> --cwd <repo>
 ```

@@ -1,4 +1,4 @@
-// `maestro mcp`: the Workflow tool as a stdio MCP server. Workflow returns a runId at once and a
+// `megaswarm mcp`: the Workflow tool as a stdio MCP server. Workflow returns a runId at once and a
 // second tool, WorkflowResult({ runId, wait? }), gives the outcome. Without wait it answers now: the
 // outcome, or "running" with the live agents. With wait: true it holds the call until the run
 // settles, so a client that moves long tool calls to the background (Claude Code, after 2 minutes)
@@ -23,12 +23,13 @@ import {
 import { Budget } from './budget.js';
 import { formatInspectMarkdown, inspectRun } from './inspect.js';
 import { defaultConcurrency } from './scheduler.js';
+import { resolveStateDir } from './state-dir.js';
 import {
   handleWorkflowReplayCall,
   handleWorkflowToolCall,
   type LiveWorkflowAgent,
   liveWorkflowAgents,
-  maestroToolDefinitionFor,
+  megaswarmToolDefinitionFor,
   sendWorkflowAgentMessage,
   skipWorkflowAgent,
   stopWorkflowRun,
@@ -36,7 +37,7 @@ import {
   type WorkflowOutcome,
   type WorkflowToolContext,
 } from './tool.js';
-import { MAESTRO_VERSION } from './version.js';
+import { MEGASWARM_VERSION } from './version.js';
 import { readOutcome, SAFE_ID } from './workflow.js';
 
 export const WORKFLOW_RESULT_TOOL_NAME = 'WorkflowResult';
@@ -120,10 +121,10 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
       : new Budget({ total: ctx.budget ?? null, concurrency: ctx.concurrency ?? defaultConcurrency() });
   const runCtx = { ...ctx, budget };
   const server = new Server(
-    { name: 'maestro', version: MAESTRO_VERSION },
+    { name: 'megaswarm', version: MEGASWARM_VERSION },
     {
       capabilities: { tools: {} },
-      instructions: `Maestro runs multi-agent workflows from a JavaScript script given to the Workflow tool. ${GUIDE_POINTER}`,
+      instructions: `Megaswarm runs multi-agent workflows from a JavaScript script given to the Workflow tool. ${GUIDE_POINTER}`,
     },
   );
   // The client is gone: nobody can poll the result, so live runs stop (their journals stay for resume).
@@ -183,7 +184,7 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
 
   // Listed fresh on every tools/list, so the description names the custom tools as they are on disk now.
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const def = await maestroToolDefinitionFor(ctx);
+    const def = await megaswarmToolDefinitionFor(ctx);
     return {
       tools: [
         {
@@ -384,7 +385,7 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
             typeof inputCwd === 'string' && inputCwd.length > 0
               ? path.resolve(serverCwd, inputCwd)
               : serverCwd;
-          const stateDir = path.resolve(targetCwd, ctx.stateDir ?? '.maestro');
+          const stateDir = resolveStateDir(targetCwd, ctx.stateDir);
           const persisted = await readOutcome(path.join(stateDir, 'runs', runId));
           if (persisted !== undefined) {
             return persisted.ok
@@ -394,7 +395,7 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
         }
         return text(
           `unknown runId ${runId} (no settled run of that id on disk; a run another server process is still ` +
-            `running is not tracked; the journal is under .maestro/runs/${runId})`,
+            `running is not tracked; check runs/${runId} in the project's state directory)`,
           true,
         );
       }
@@ -462,7 +463,7 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
       const serverCwd = path.resolve(ctx.cwd ?? process.cwd());
       const targetCwd =
         typeof inp.cwd === 'string' && inp.cwd.length > 0 ? path.resolve(serverCwd, inp.cwd) : serverCwd;
-      const stateDir = path.resolve(targetCwd, ctx.stateDir ?? '.maestro');
+      const stateDir = resolveStateDir(targetCwd, ctx.stateDir);
       const runDir = path.join(stateDir, 'runs', inp.runId);
       try {
         const report = await inspectRun(runDir, inp.runId, {

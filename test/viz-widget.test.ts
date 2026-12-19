@@ -1,4 +1,4 @@
-// `maestro viz --widget`: a snapshot fragment that follows a chat host's inline-widget rules.
+// `megaswarm viz --widget`: a snapshot fragment that follows a chat host's inline-widget rules.
 
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await mkdtemp(path.join(os.tmpdir(), 'maestro-widget-'));
+  const d = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-widget-'));
   dirs.push(d);
   return d;
 }
@@ -143,7 +143,7 @@ return parallel(['a', 'b'].map((k) => () => agent('find ' + k, { label: 'find:' 
   });
 });
 
-describe('maestro viz --widget', () => {
+describe('megaswarm viz --widget', () => {
   it('prints the fragment, or writes it with --out', async () => {
     const cwd = await tmp();
     await run({

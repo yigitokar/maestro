@@ -408,7 +408,7 @@ export function executeCodexAppServer(opts: Options): Promise<{
     if (req.signal.aborted) stop();
 
     void (async () => {
-      await rpc('initialize', { clientInfo: { name: 'maestro', version: opts.clientVersion } });
+      await rpc('initialize', { clientInfo: { name: 'megaswarm', version: opts.clientVersion } });
       handshake = true;
       if (stopped) return;
       send({ method: 'initialized', params: {} });

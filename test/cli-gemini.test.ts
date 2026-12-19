@@ -15,7 +15,7 @@ return await agent('hello', { label: 'greet' });`;
 let cwd: string;
 
 beforeEach(async () => {
-  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-cli-gemini-')));
+  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-cli-gemini-')));
   await writeFile(path.join(cwd, 'demo.js'), SCRIPT);
   vi.stubEnv('GEMINI_API_KEY', 'ambient-gemini-key');
   vi.stubEnv('GOOGLE_API_KEY', 'ambient-google-key');
@@ -110,7 +110,7 @@ return await agent('ingest', { model: 'gemini-4-hydrogen' });`,
       const completed = await client.callTool({ name: 'WorkflowResult', arguments: { runId, wait: true } });
       expect(stderr).toContain('GEMINI_API_KEY (or GOOGLE_API_KEY) is missing or blank');
       expect(JSON.parse((completed.content as any)[0].text)).toMatchObject({ status: 'done', result: null });
-      const rows = await readEntries(path.join(cwd, '.maestro', 'runs', runId));
+      const rows = await readEntries(path.join(cwd, '.megaswarm', 'runs', runId));
       expect(rows[0]!.error).toContain('GEMINI_API_KEY');
     } finally {
       toServer.end();

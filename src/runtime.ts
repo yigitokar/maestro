@@ -8,7 +8,7 @@ import { parse } from 'acorn';
 import { checkPdfInputs } from './pdf-input.js';
 import { assertSatisfiableSchema } from './schema.js';
 import type { AgentOpts, BudgetView, WorkflowMeta } from './types.js';
-import { LIMITS, MaestroError } from './types.js';
+import { LIMITS, MegaswarmError } from './types.js';
 
 export interface ParsedScript {
   meta: WorkflowMeta;
@@ -61,13 +61,13 @@ const ACORN_OPTS = {
 } as const;
 
 function metaInvalid(why: string): never {
-  throw new MaestroError(`meta_invalid: ${why}`, 'meta_invalid');
+  throw new MegaswarmError(`meta_invalid: ${why}`, 'meta_invalid');
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // Parsing
 
-/** Parses a workflow script. Throws acorn's SyntaxError (with loc) or MaestroError('meta_invalid'). */
+/** Parses a workflow script. Throws acorn's SyntaxError (with loc) or MegaswarmError('meta_invalid'). */
 export function parseScript(source: string): ParsedScript {
   const program = parse(source, ACORN_OPTS) as any;
   const first = program.body[0];
@@ -174,7 +174,7 @@ export const KNOWN_META_KEYS: ReadonlySet<string> = new Set([
   'whenToUse',
 ]);
 
-/** Keys in a parsed `meta` block that Maestro does not recognize (catches typos such as `maxAgent`). */
+/** Keys in a parsed `meta` block that Megaswarm does not recognize (catches typos such as `maxAgent`). */
 export function unknownMetaKeys(meta: WorkflowMeta | Record<string, unknown>): string[] {
   return Object.keys(meta).filter((k) => !KNOWN_META_KEYS.has(k));
 }
@@ -239,7 +239,7 @@ export function isFatalScriptError(err: unknown): boolean {
 
 function defaultCheckItems(count: number, where: 'parallel' | 'pipeline'): void {
   if (count > LIMITS.maxItemsPerCall) {
-    throw new MaestroError(
+    throw new MegaswarmError(
       `item_limit: ${where}() got ${count} items, the limit is ${LIMITS.maxItemsPerCall} per call`,
       'item_limit',
     );
@@ -369,7 +369,7 @@ export async function runScript(
   const phaseTitles = parsed.meta.phases?.map((p) => p.title);
   const checkPhase = (title: unknown, where: string): void => {
     if (phaseTitles && !phaseTitles.includes(title as string)) {
-      throw new MaestroError(
+      throw new MegaswarmError(
         `unknown_phase: ${where} "${String(title)}" is not declared in meta.phases (${phaseTitles.join(', ')})`,
         'unknown_phase',
       );

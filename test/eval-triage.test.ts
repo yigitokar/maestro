@@ -91,7 +91,7 @@ function verdict(req: RunRequest, none = false) {
 
 describe('triage workflow', () => {
   it('asks one agent per candidate with its fixes and returns verdicts by id', async () => {
-    const cwd = await tmp('maestro-triage-');
+    const cwd = await tmp('megaswarm-triage-');
     const runner = new FakeRunner([
       { match: 'PR #3', respond: { result: null, status: 'null', error: 'api error' } },
       { match: 'PR #2', respond: (req) => ({ result: verdict(req, true) }) },
@@ -127,7 +127,7 @@ describe('triage workflow', () => {
   });
 
   it('passes args.effort and an empty list through', async () => {
-    const cwd = await tmp('maestro-triage-');
+    const cwd = await tmp('megaswarm-triage-');
     const runner = new FakeRunner([{ match: 'etiketleme', respond: (req) => ({ result: verdict(req) }) }]);
     const opts = { cwd, stateDir: path.join(cwd, 'state'), runner };
     await run({ script, args: { candidates: [candidate('r-1', 1, [1])], effort: 'high' }, ...opts }).promise;
@@ -138,7 +138,7 @@ describe('triage workflow', () => {
 
 describe('materialize', () => {
   it('holds the commit and its ancestors only', async () => {
-    const src = await tmp('maestro-materialize-src-');
+    const src = await tmp('megaswarm-materialize-src-');
     git(src, 'init', '-q', '-b', 'main');
     git(src, 'config', 'user.name', 'Test');
     git(src, 'config', 'user.email', 'test@example.com');
@@ -148,7 +148,7 @@ describe('materialize', () => {
       git(src, 'commit', '-q', '-m', `c${n}`);
     }
     const [c3, c2, c1] = git(src, 'log', '--format=%H').split('\n');
-    const dir = path.join(await tmp('maestro-materialize-'), 'cell');
+    const dir = path.join(await tmp('megaswarm-materialize-'), 'cell');
 
     expect(materialize(src, c2!, dir)).toBe(dir);
     expect(git(dir, 'log', '--all', '--format=%H').split('\n')).toEqual([c2, c1]);

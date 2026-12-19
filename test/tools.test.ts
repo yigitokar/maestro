@@ -11,7 +11,7 @@ import {
   shellWords,
   WRITE_TOOL_NAMES,
 } from '../src/tools.js';
-import { MaestroError, type ToolDef } from '../src/types.js';
+import { MegaswarmError, type ToolDef } from '../src/types.js';
 
 const all = buildTools([...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES], true);
 const tool = (name: string): ToolDef => all.find((t) => t.name === name)!;
@@ -21,7 +21,7 @@ function git(cwd: string, ...args: string[]) {
 }
 
 async function makeRepo(): Promise<string> {
-  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-tools-')));
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-tools-')));
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.email', 'test@example.com');
   git(dir, 'config', 'user.name', 'Test');
@@ -56,11 +56,11 @@ describe('buildTools', () => {
   });
 
   it('rejects unknown tools', () => {
-    expect(() => buildTools(['read_file', 'nope'], true)).toThrowError(MaestroError);
+    expect(() => buildTools(['read_file', 'nope'], true)).toThrowError(MegaswarmError);
     try {
       buildTools(['nope'], true);
     } catch (e) {
-      expect((e as MaestroError).code).toBe('unknown_tool');
+      expect((e as MegaswarmError).code).toBe('unknown_tool');
     }
   });
 
@@ -70,7 +70,7 @@ describe('buildTools', () => {
         buildTools(['read_file', name], false);
         expect.unreachable();
       } catch (e) {
-        expect((e as MaestroError).code).toBe('write_tool_without_isolation');
+        expect((e as MegaswarmError).code).toBe('write_tool_without_isolation');
       }
     }
     expect(buildTools(['write_file', 'git_commit'], true).map((t) => t.name)).toEqual([
@@ -262,7 +262,7 @@ describe('read tools', () => {
   });
 
   it('grep caps results with a truncated note', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'maestro-grep-'));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'megaswarm-grep-'));
     await fs.writeFile(path.join(dir, 'many.txt'), 'x\n'.repeat(500));
     const out = await tool('grep').run({ pattern: 'x', path: null, glob: null }, { ...ctx(), cwd: dir });
     expect(out.split('\n').filter((l) => l.startsWith('many.txt:'))).toHaveLength(200);

@@ -1,6 +1,6 @@
 // Temporary stdio MCP server + file-queue IPC bridge for CodexRunner custom tools.
 // Uses atomic files inside tempDir rather than TCP/Unix sockets so it works inside Seatbelt sandboxes,
-// runs in-memory ToolDef closures in the parent Maestro process, honours AbortSignal, and records traces.
+// runs in-memory ToolDef closures in the parent Megaswarm process, honours AbortSignal, and records traces.
 
 import { existsSync, type FSWatcher, watch } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -60,7 +60,7 @@ const reqDir = path.join(bridgeDir, 'req');
 const resDir = path.join(bridgeDir, 'res');
 const manifest = JSON.parse(await readFile(path.join(bridgeDir, 'manifest.json'), 'utf8'));
 
-const server = new Server({ name: 'maestro_tools', version: '0.1.0' }, { capabilities: { tools: {} } });
+const server = new Server({ name: 'megaswarm_tools', version: '0.1.0' }, { capabilities: { tools: {} } });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: manifest.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
@@ -207,13 +207,13 @@ export async function startCodexToolBridge(opts: {
     serverScript,
     codexConfigArgs: [
       '-c',
-      `mcp_servers.maestro_tools.command=${JSON.stringify(process.execPath)}`,
+      `mcp_servers.megaswarm_tools.command=${JSON.stringify(process.execPath)}`,
       '-c',
-      `mcp_servers.maestro_tools.args=${JSON.stringify([serverScript, dir])}`,
+      `mcp_servers.megaswarm_tools.args=${JSON.stringify([serverScript, dir])}`,
       // codex exec cannot ask for approval, and without this it refuses every call to the server
       // ("requires approval, but approvals are disabled"). The tools are the ones the script gave the agent.
       '-c',
-      'mcp_servers.maestro_tools.default_tools_approval_mode="approve"',
+      'mcp_servers.megaswarm_tools.default_tools_approval_mode="approve"',
     ],
     async close(): Promise<void> {
       if (closed) return;

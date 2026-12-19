@@ -8,7 +8,7 @@ import { MessageBoard } from './message-board.js';
 import {
   type AgentMessageReceipt,
   type LiveAgentStatus,
-  MaestroError,
+  MegaswarmError,
   type Usage,
   type WorkflowEvent,
 } from './types.js';
@@ -28,7 +28,7 @@ export class RunContext {
     { control: AgentControl; skip: AbortController; board?: ReturnType<MessageBoard['join']> }
   >();
   private readonly controller = new AbortController();
-  private stopped?: { error: MaestroError; agentError: string };
+  private stopped?: { error: MegaswarmError; agentError: string };
   private fatal?: Error;
   private finished = false;
   private settled = false;
@@ -137,7 +137,7 @@ export class RunContext {
   stop(reason?: string): void {
     if (this.stopped || this.settled) return;
     const suffix = reason ? `: ${reason}` : '';
-    const error = new MaestroError(`run ${this.runId} stopped${suffix}`, 'run_stopped');
+    const error = new MegaswarmError(`run ${this.runId} stopped${suffix}`, 'run_stopped');
     this.stopped = { error, agentError: `run stopped${suffix}` };
     this.controller.abort(error);
   }
@@ -155,7 +155,7 @@ export class RunContext {
   assertRunning(): void {
     if (this.fatal) throw this.fatal;
     this.throwIfStopped();
-    if (this.finished || this.settled) throw new MaestroError('run has finished', 'run_stopped');
+    if (this.finished || this.settled) throw new MegaswarmError('run has finished', 'run_stopped');
   }
 
   /** Stop admitting calls before cancelling abandoned work. Publish only after all appends settle. */

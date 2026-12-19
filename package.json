@@ -1,10 +1,10 @@
 {
-  "name": "maestro-workflows",
-  "version": "1.6.0",
+  "name": "megaswarm",
+  "version": "1.7.0",
   "description": "Multi-agent workflow orchestrator: a deterministic script drives clean-context agents",
   "type": "module",
   "license": "Apache-2.0",
-  "homepage": "https://docs.careresearch.ai/maestro",
+  "homepage": "https://docs.careresearch.ai/megaswarm",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yigitokar/maestro.git"
@@ -35,7 +35,7 @@
     }
   },
   "bin": {
-    "maestro": "bin/maestro"
+    "megaswarm": "bin/megaswarm"
   },
   "files": [
     "dist",

@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await mkdtemp(path.join(os.tmpdir(), 'maestro-wf-'));
+  const d = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-wf-'));
   dirs.push(d);
   return d;
 }

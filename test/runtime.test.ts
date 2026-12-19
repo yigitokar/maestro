@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { type HostHooks, makeParallel, makePipeline, parseScript, runScript } from '../src/runtime.js';
 import type { AgentOpts } from '../src/types.js';
-import { MaestroError } from '../src/types.js';
+import { MegaswarmError } from '../src/types.js';
 
 const META = "export const meta = { name: 'test', description: 'd' };\n";
 const META_PHASES =
@@ -204,7 +204,7 @@ describe('meta block', () => {
     try {
       parseScript(src);
     } catch (e) {
-      return e instanceof MaestroError ? e.code : `other:${String(e)}`;
+      return e instanceof MegaswarmError ? e.code : `other:${String(e)}`;
     }
     return 'parsed';
   };
@@ -376,7 +376,7 @@ describe('parallel', () => {
 
   it('uses hooks.checkItems inside scripts', async () => {
     const checkItems = vi.fn((n: number, where: 'parallel' | 'pipeline') => {
-      if (n > 2) throw new MaestroError(`too many for ${where}`, 'item_limit');
+      if (n > 2) throw new MegaswarmError(`too many for ${where}`, 'item_limit');
     });
     const { hooks } = makeHooks({ checkItems });
     const p = runScript(parseScript(`${META}await parallel([() => 1, () => 2, () => 3])`), {}, hooks);

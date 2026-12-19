@@ -6,7 +6,7 @@ icon: "clock-rotate-left"
 
 ## What a run leaves on disk
 
-Every run gets an id such as `20261025-150301-a1b2c3` and a directory `.maestro/runs/<runId>/` in the directory it ran in.
+Every run gets an id such as `20261025-150301-a1b2c3` and a directory `.megaswarm/runs/<runId>/` in the directory it ran in.
 
 | File | Contents |
 |---|---|
@@ -16,30 +16,36 @@ Every run gets an id such as `20261025-150301-a1b2c3` and a directory `.maestro/
 | `calls.json` | The attempt ID, call count and ordered list of agent IDs, cache keys, labels, phases and groups. Includes cache hits. |
 | `journal.jsonl` | Each executed call adds a line with its key, status, result, token usage, trace and live message audit. Cache hits reuse existing lines. `model` is the model ID the runner reported sending, which differs from the requested one when the runner has its own model setting; it is `null` when the runner could not name the model and absent when it reported nothing. Failed and skipped calls also store `failureInput` with the full prompt, options, tool names and the model: the reported ID, else the requested one. |
 | `blobs/` | Results, traces and failure inputs larger than 64 KB, one file each. A row with `failureInputBlob: true` stores its input in `blobs/<key>.input.json`. |
-| `events.jsonl` | Timestamped events used for the timeline and compatibility checks on older runs. `maestro eval` prices a live call using the model on its `agent_end` event. |
+| `events.jsonl` | Timestamped events used for the timeline and compatibility checks on older runs. `megaswarm eval` prices a live call using the model on its `agent_end` event. |
 | `outcome.json` | The final result or error, written when the run ends. |
 
-Add `.maestro/` to your `.gitignore`.
+Add `.megaswarm/` to your `.gitignore`.
+
+## Existing project directories
+
+Megaswarm uses `.megaswarm/` for new projects. If a project already has a `.maestro/` directory and no `.megaswarm/`, Megaswarm keeps using that directory. This preserves the project's runs, tools, registered workflows and `discuss.json` profile. Keep the directory ignored by Git. Leave it in place while it contains active Git worktrees.
+
+If both directories exist, Megaswarm uses `.megaswarm/`. To access runs in the older directory, specify `--state-dir .maestro` on the CLI or `stateDir: '.maestro'` in the library. The discussion profile and Git worktree root follow the project directory independently of `--state-dir`.
 
 ## Resume
 
 ```bash
-maestro run review.js --resume <runId>
+megaswarm run review.js --resume <runId>
 ```
 
-Resume runs the script again from the top. Maestro looks up each `agent()` call by its prompt, its options (without `label` and `phase`) and how many times the same call has occurred. A matching `ok` result is eligible for reuse.
+Resume runs the script again from the top. Megaswarm looks up each `agent()` call by its prompt, its options (without `label` and `phase`) and how many times the same call has occurred. A matching `ok` result is eligible for reuse.
 
-**Shared boards start empty on each attempt.** Maestro adds the attempt ID to the cache key of every [board participant](/maestro/agents-and-tools#shared-message-boards). They run again and use budget on resume and replay, even before a replay's `--from` node. The event log retains prior posts for inspection. Agents without a board keep their normal cache behavior.
+**Shared boards start empty on each attempt.** Megaswarm adds the attempt ID to the cache key of every [board participant](/megaswarm/agents-and-tools#shared-message-boards). They run again and use budget on resume and replay, even before a replay's `--from` node. The event log retains prior posts for inspection. Agents without a board keep their normal cache behavior.
 
-For example, if five researchers share a board and the synthesis step fails, replaying from synthesis runs all five researchers again. Budget for those calls even when every researcher succeeded. Maestro logs a reminder once per board on resume and replay.
+For example, if five researchers share a board and the synthesis step fails, replaying from synthesis runs all five researchers again. Budget for those calls even when every researcher succeeded. Megaswarm logs a reminder once per board on resume and replay.
 
-Only one attempt can write to a local run directory at a time. If a resume reports that the run is already running, wait for the active attempt to finish or stop it first. Maestro releases the `.writer/` lock after the outcome and event log close. A later attempt can reclaim a lock left by a process that has exited. Keep the run directory on one host because ownership is checked against local process IDs.
+Only one attempt can write to a local run directory at a time. If a resume reports that the run is already running, wait for the active attempt to finish or stop it first. Megaswarm releases the `.writer/` lock after the outcome and event log close. A later attempt can reclaim a lock left by a process that has exited. Keep the run directory on one host because ownership is checked against local process IDs.
 
-**Keep the original execution mode.** Include `--dry-run` when resuming or replaying a dry run. To switch between dry and live execution, start a new run. Maestro rejects a mode change before starting agents or modifying the saved run. For older runs, it checks the recorded runner, earlier attempts and the sources of replayed answers. Start a new run if the old journal mixes modes or its origin can't be verified.
+**Keep the original execution mode.** Include `--dry-run` when resuming or replaying a dry run. To switch between dry and live execution, start a new run. Megaswarm rejects a mode change before starting agents or modifying the saved run. For older runs, it checks the recorded runner, earlier attempts and the sources of replayed answers. Start a new run if the old journal mixes modes or its origin can't be verified.
 
-**Writer results depend on Git.** Maestro records the branch and commit ID when a writer finishes. A cached writer keeps that branch even if its label changes. If the branch has moved, disappeared or lacks a recorded commit ID, the writer runs again and counts toward the new attempt's budget.
+**Writer results depend on Git.** Megaswarm records the branch and commit ID when a writer finishes. A cached writer keeps that branch even if its label changes. If the branch has moved, disappeared or lacks a recorded commit ID, the writer runs again and counts toward the new attempt's budget.
 
-When a stale result requires resetting the same branch, Maestro saves its previous tip under `refs/maestro/saved/` if it differs from the new base. The log gives the exact ref. List these refs with `git for-each-ref refs/maestro/saved` and recover one with `git branch recovered <saved-ref>`. These refs survive `maestro gc`.
+When a stale result requires resetting the same branch, Megaswarm saves its previous tip under `refs/megaswarm/saved/` if it differs from the new base. The log gives the exact ref. List these refs with `git for-each-ref refs/megaswarm/saved` and recover one with `git branch recovered <saved-ref>`. These refs survive `megaswarm gc`.
 
 ### When to resume
 
@@ -49,25 +55,25 @@ When a stale result requires resetting the same branch, Maestro saves its previo
 
 Without a script argument, `--resume <runId>` reuses the stored `script.js` and `args.json`. The CLI's retry command repeats the execution flags you supplied, including the runner and budget. When writing your own command, specify those flags again.
 
-The key includes an agent's own `model` option. Changing the run's default model (`--model`) or switching between live providers preserves eligible cached answers. Maestro logs a warning when those settings change.
+The key includes an agent's own `model` option. Changing the run's default model (`--model`) or switching between live providers preserves eligible cached answers. Megaswarm logs a warning when those settings change.
 
 Successful results produced after live messages are also reused, with an explicit log that steering was involved. Messages and delivery receipts stay in the journal and event log. Edit the workflow prompt when changing a durable instruction; sending a live message does not rewrite the script.
 
-Answers are matched by content, so a script must be deterministic. See [Writing workflows](/maestro/workflows).
+Answers are matched by content, so a script must be deterministic. See [Writing workflows](/megaswarm/workflows).
 
 ## Time-travel replay
 
 ```bash
-maestro replay <runId> --from <node> [edited.js]
+megaswarm replay <runId> --from <node> [edited.js]
 ```
 
 Unlike `--resume` (which updates `<runId>` in place and reuses eligible `ok` calls), `replay` creates a **new** `runId` seeded only with the upstream `ok` cache entries that ran before `<node>` (selected by unique label, unique key prefix, `#index` or `index`, or `phase:<title>` for the first node in that phase). `<node>` and everything after it execute live even when their prompts have not changed, and the original run stays untouched so both runs can be inspected or diffed side by side.
 
-Maestro numbers calls from zero in the order the script invokes them, even when parallel agents finish in a different order. If a resume calls `summarize` and then `search`, both from cache, `--from '#1'` reruns `search`. The order of earlier journal entries does not affect that choice.
+Megaswarm numbers calls from zero in the order the script invokes them, even when parallel agents finish in a different order. If a resume calls `summarize` and then `search`, both from cache, `--from '#1'` reruns `search`. The order of earlier journal entries does not affect that choice.
 
-Every start or resume writes a fresh `attemptId` to `run.json`. Maestro publishes `calls.json` once all agents settle. If the file is missing, incomplete or belongs to a different attempt, `--from` stops before creating a fork. Wait for the source run to finish or resume it in the same mode to rebuild the record. Replaying without `--from` does not require this file.
+Every start or resume writes a fresh `attemptId` to `run.json`. Megaswarm publishes `calls.json` once all agents settle. If the file is missing, incomplete or belongs to a different attempt, `--from` stops before creating a fork. Wait for the source run to finish or resume it in the same mode to rebuild the record. Replaying without `--from` does not require this file.
 
-If another attempt starts while a targeted replay is reading the source files, Maestro checks the attempt ID again before starting any agents. Retry the replay once the source run has finished.
+If another attempt starts while a targeted replay is reading the source files, Megaswarm checks the attempt ID again before starting any agents. Retry the replay once the source run has finished.
 
 For runs saved before attempt IDs, `--from` requires a complete final attempt in `events.jsonl` with matching agent starts and ends. If the log is unavailable, resume the run first.
 
@@ -82,7 +88,7 @@ For runs saved before attempt IDs, `--from` requires a complete final attempt in
 ## Budget
 
 ```bash
-maestro run review.js --budget 500k
+megaswarm run review.js --budget 500k
 ```
 
 A budget is a number of **output tokens** for the whole run. It accepts `20000`, `500k` or `1.5m`.
@@ -105,30 +111,30 @@ At most N agents run at once. N defaults to the number of CPUs minus two, at mos
 
 An agent holds its slot for as long as it is running, including while its tools execute. Waiting agents show as queued.
 
-The MCP `WorkflowResult.liveAgents` and library `handle.liveAgents()` show queued/running state, elapsed time, public activity, turns and tokens. `canMessage` reports whether the active runner accepts follow-up instructions. Message receipts distinguish `queued`, `delivered` and `failed`; see [MCP controls](/maestro/claude-code#workflowmessage).
+The MCP `WorkflowResult.liveAgents` and library `handle.liveAgents()` show queued/running state, elapsed time, public activity, turns and tokens. `canMessage` reports whether the active runner accepts follow-up instructions. Message receipts distinguish `queued`, `delivered` and `failed`; see [MCP controls](/megaswarm/claude-code#workflowmessage).
 
 ## Looking at runs
 
 ```bash
-maestro runs --limit 10
+megaswarm runs --limit 10
 ```
 
 Lists runs from newest to oldest with status, duration, agent counts and token usage. A replay counts seeded agents, but their tokens are charged only to the run that originally executed them.
 
 ```bash
-maestro show <runId>
+megaswarm show <runId>
 ```
 
 Lists a run's agents, outcome and latest recorded live activity. Select a live agent by label or numeric id. This reads files, so activity may be stale after a process dies. For a completed agent, its label selects the trace, result, error and message audit.
 
 ```bash
-maestro show <runId> find:security
+megaswarm show <runId> find:security
 ```
 
 ### The timeline
 
 ```bash
-maestro viz <runId>
+megaswarm viz <runId>
 ```
 
 Opens a page in the browser:
@@ -154,13 +160,13 @@ The page reads the run's files once a second, so it follows a run that is still 
 Agents that write leave git worktrees and `wf/*` branches behind.
 
 ```bash
-maestro gc
+megaswarm gc
 ```
 
 Lists dirty worktrees and branches, and says which branches are merged. A branch counts as merged if it is an ancestor of `HEAD` or all its commits have been cherry-picked.
 
 ```bash
-maestro gc --delete
+megaswarm gc --delete
 ```
 
 Deletes clean worktrees and merged branches. Worktrees with uncommitted work and unmerged branches are deleted only with `--delete --force`.

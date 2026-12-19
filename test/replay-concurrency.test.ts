@@ -22,7 +22,7 @@ return out;`;
 
 let cwd: string;
 beforeEach(async () => {
-  cwd = await mkdtemp(path.join(os.tmpdir(), 'maestro-replay-'));
+  cwd = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-replay-'));
 });
 afterEach(async () => {
   vi.restoreAllMocks();

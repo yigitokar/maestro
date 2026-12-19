@@ -27,7 +27,7 @@ const flag = flagReader(argv);
 const dryRun = argv.includes('--dry-run');
 const data = JSON.parse(readFileSync(flag('--candidates') ?? 'eval/data/candidates.json', 'utf8'));
 const out = flag('--out') ?? (dryRun ? 'eval/data/triage.dry.json' : 'eval/data/triage.json');
-const model = flag('--model') ?? process.env.MAESTRO_MODEL ?? MODEL;
+const model = flag('--model') ?? process.env.MEGASWARM_MODEL ?? process.env.MAESTRO_MODEL ?? MODEL;
 const effort = flag('--effort') ?? 'medium';
 
 let candidates = data.bug;
@@ -70,9 +70,9 @@ const dryRules = [
 
 const tmp = (p) => mkdtempSync(path.join(os.tmpdir(), p));
 const cwd = dryRun
-  ? tmp('maestro-triage-')
+  ? tmp('megaswarm-triage-')
   : materialize(data.repo, data.tip, path.resolve('eval/data/repos', `${path.basename(data.repo)}-tip`));
-const stateDir = dryRun ? tmp('maestro-triage-state-') : path.resolve('eval/data/state');
+const stateDir = dryRun ? tmp('megaswarm-triage-state-') : path.resolve('eval/data/state');
 const budget = parseBudgetDirective(flag('--budget') ?? '1.5m');
 if (budget === null) {
   console.error(`triage: invalid --budget "${flag('--budget')}" (e.g. 500k, 1.5m, 20000)`);

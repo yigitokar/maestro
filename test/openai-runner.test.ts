@@ -63,7 +63,7 @@ function mockOpenAI(...replies: Array<unknown | Response>) {
 
 let cwd: string;
 beforeEach(async () => {
-  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-openai-')));
+  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-openai-')));
   vi.stubEnv('OPENAI_API_KEY', 'sk-env-key');
   vi.stubEnv('ANTHROPIC_API_KEY', 'unrelated-anthropic-key');
   vi.stubEnv('AI_GATEWAY_API_KEY', 'unrelated-gateway-key');
@@ -137,7 +137,7 @@ describe('OpenAIRunner', () => {
       input: [{ role: 'user', content: 'hello' }],
       max_output_tokens: 1234,
     });
-    // Cached tokens are inside OpenAI's input_tokens; Maestro counts them separately.
+    // Cached tokens are inside OpenAI's input_tokens; Megaswarm counts them separately.
     expect(usages).toEqual([{ input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 20 }]);
     expect(runner.maxRequestTokens).toBe(2468);
   });

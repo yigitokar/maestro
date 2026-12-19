@@ -1,6 +1,6 @@
-// `maestro viz`: a browser view of one run, built from <runDir>/events.jsonl (when) and the journal
+// `megaswarm viz`: a browser view of one run, built from <runDir>/events.jsonl (when) and the journal
 // (what came back). serveViz() serves a page that polls the files, so it follows a run that another
-// process (an MCP server, a terminal `maestro run`) is executing; exportVizHtml() writes the same page
+// process (an MCP server, a terminal `megaswarm run`) is executing; exportVizHtml() writes the same page
 // as one self-contained file with the data embedded. The server binds to 127.0.0.1 only.
 
 import { randomBytes } from 'node:crypto';
@@ -252,7 +252,7 @@ export async function serveViz(opts: {
     // A command can finish between two polls. Hold one response per viewer until shutdown, so the
     // last frame and all agent details remain usable even after the CLI exits.
     if (url.pathname === '/api/final' && opts.onSnapshot) {
-      if (req.headers['x-maestro-token'] !== finalToken)
+      if (req.headers['x-megaswarm-token'] !== finalToken)
         return send(res, 403, 'text/plain; charset=utf-8', 'invalid snapshot token');
       if (finalBody) return send(res, 200, 'application/json; charset=utf-8', finalBody);
       res.writeHead(200, {

@@ -1,4 +1,4 @@
-// `maestro mcp`: the Workflow tool over the stdio transport, driven by a real MCP client in-process:
+// `megaswarm mcp`: the Workflow tool over the stdio transport, driven by a real MCP client in-process:
 // Workflow + WorkflowResult (polled, or held open with wait: true and its progress), the WorkflowStop /
 // WorkflowSkip controls, one budget pool per server.
 
@@ -24,6 +24,7 @@ import {
 import { type FakeHandler, FakeRunner } from '../src/testing/fake-runner.js';
 import { liveWorkflowAgents } from '../src/tool.js';
 import type { AgentRunner, RunRequest } from '../src/types.js';
+import { MEGASWARM_VERSION } from '../src/version.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -39,7 +40,7 @@ async function connect(
     concurrency?: number;
   } = {},
 ) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'maestro-mcp-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-mcp-'));
   // Two pipes: client → server (server stdin) and server → client (server stdout). The client side
   // reuses the line-delimited JSON-RPC stdio transport on the opposite ends.
   const toServer = new PassThrough();
@@ -334,7 +335,7 @@ return await parallel([() => agent('first'), () => agent('second')]);`,
   });
 });
 
-describe('maestro mcp', () => {
+describe('megaswarm mcp', () => {
   it('tools/list returns Workflow, WorkflowResult and the WorkflowStop / WorkflowSkip controls', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
@@ -365,10 +366,12 @@ describe('maestro mcp', () => {
 
   it('WorkflowGuide returns the script-writing guide, and the server points to it', async () => {
     const { client } = await connect();
+    expect(client.getServerVersion()).toEqual({ name: 'megaswarm', version: MEGASWARM_VERSION });
+    expect(client.getInstructions()).toContain('Megaswarm runs multi-agent workflows');
     const res = (await client.callTool({ name: WORKFLOW_GUIDE_TOOL_NAME, arguments: {} })) as any;
     expect(res.isError).toBeFalsy();
     const guide: string = res.content[0].text;
-    expect(guide.startsWith('# Writing a Maestro workflow script')).toBe(true);
+    expect(guide.startsWith('# Writing a Megaswarm workflow script')).toBe(true);
     expect(guide).toContain('export const meta');
     expect(client.getInstructions()).toContain(WORKFLOW_GUIDE_TOOL_NAME);
     const workflow = (await client.listTools()).tools.find((t) => t.name === 'Workflow')!;

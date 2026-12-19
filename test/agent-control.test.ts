@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentControl, STATUS_THROTTLE_MS } from '../src/agent-control.js';
 import type { LiveAgentStatus } from '../src/types.js';
-import { MAESTRO_VERSION } from '../src/version.js';
+import { MEGASWARM_VERSION } from '../src/version.js';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -56,9 +56,9 @@ describe('AgentControl status throttle', () => {
   });
 });
 
-describe('MAESTRO_VERSION', () => {
+describe('MEGASWARM_VERSION', () => {
   it('equals the version in package.json', () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-    expect(MAESTRO_VERSION).toBe(pkg.version);
+    expect(MEGASWARM_VERSION).toBe(pkg.version);
   });
 });

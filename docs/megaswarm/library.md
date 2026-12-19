@@ -1,19 +1,19 @@
 ---
 title: "Library"
-description: "Call Maestro from your own Node program or agent harness."
+description: "Call Megaswarm from your own Node program or agent harness."
 icon: "book"
 ---
 
-Maestro is an ES module named `maestro-workflows`. Install it from npm:
+Megaswarm is an ES module. Follow the [build instructions](/megaswarm/getting-started#install) through `npm pack`. In your Node project, install the resulting archive, adjusting the path for your checkout.
 
 ```bash
-npm install maestro-workflows
+npm install ../megaswarm/megaswarm-1.7.0.tgz
 ```
 
 ## Running a workflow
 
 ```ts
-import { attachTerminalProgress, run } from 'maestro-workflows';
+import { attachTerminalProgress, run } from 'megaswarm';
 
 const handle = run({ scriptPath: 'review.js', args: { diffRef: 'main...HEAD' }, budget: 300_000 });
 const detach = attachTerminalProgress(handle);   // progress tree on stderr
@@ -44,7 +44,7 @@ if (agent) {
 }
 ```
 
-Each agent accepts at most 32 messages of up to 16,000 characters. Messages are audited; a queued receipt is not a delivery guarantee. See [MCP controls](/maestro/claude-code#workflowmessage) for delivery and resume semantics.
+Each agent accepts at most 32 messages of up to 16,000 characters. Messages are audited; a queued receipt is not a delivery guarantee. See [MCP controls](/megaswarm/claude-code#workflowmessage) for delivery and resume semantics.
 
 ### Options
 
@@ -55,7 +55,7 @@ Each agent accepts at most 32 messages of up to 16,000 characters. Messages are 
 | `resumeFromRunId` | Resume this run. The script may then be left out. A concurrent resume of the same local run rejects with `run_busy`. Wait for the active handle’s promise to settle before retrying. | |
 | `runner` | The runner. | `new AnthropicRunner()` |
 | `cwd` | The agents' working directory and git repository. | `process.cwd()` |
-| `stateDir` | Where runs are stored. | `<cwd>/.maestro` |
+| `stateDir` | Where runs are stored. | `<cwd>/.megaswarm` |
 | `workflowsDir` | Where `name` and `workflow('<name>')` are looked up. | `<stateDir>/workflows` |
 | `tools` | Custom tools, as objects. | |
 | `toolsDir` | A directory of custom tool files. | `<stateDir>/tools` |
@@ -79,11 +79,11 @@ handle.events.on('agent_end', (e) => console.error(e.label, e.status, e.usage.ou
 | `board_join` | An agent joins a board. Carries `board`, `agentId` and optional `label`. |
 | `board_read` | A read returns. Carries `board`, `agentId`, `postIds` (possibly empty) and `hasMore`. |
 | `board_notice` | The runner takes a hint. Carries `board`, `agentId`, `remaining` and `status` (`issued` or `limit_reached`). A hint can go unread. |
-| `board_post` | A participant publishes to a [shared board](/maestro/agents-and-tools#shared-message-boards). Carries `board` and `post` with `id`, `agentId`, optional `label` and `text`. |
+| `board_post` | A participant publishes to a [shared board](/megaswarm/agents-and-tools#shared-message-boards). Carries `board` and `post` with `id`, `agentId`, optional `label` and `text`. |
 | `agent_message` | A message is queued, delivered or failed. Carries `agentId` and the receipt plus message text. |
 | `agent_end` | An agent ends. Adds `status`, `cached` and `usage`, and for a live call `model`: the model ID the runner reported sending, `null` when it could not name the model, absent when it reported nothing. |
 | `phase` | The script calls `phase()`. |
-| `log` | The script calls `log()`, or Maestro reports something. |
+| `log` | The script calls `log()`, or Megaswarm reports something. |
 | `budget_tick` | Budget use changes. Carries `spent`, `total`, `remaining`. |
 
 Custom runners receive the board tools in `req.tools`. To support hints, call `req.boardNotices?.take()` immediately before an already scheduled tool-capable request. A returned string contains only a fixed hint. Get peer text through `board_read`. Keep hints separate from `registerMessageHandler` and skip them during final formatting.
@@ -91,22 +91,22 @@ Custom runners receive the board tools in `req.tools`. To support hints, call `r
 ## Runners
 
 ```ts
-import { AnthropicRunner, CodexRunner, FakeRunner, GatewayRunner, GeminiRunner, OpenAIRunner, RoutingRunner, run } from 'maestro-workflows';
+import { AnthropicRunner, CodexRunner, FakeRunner, GatewayRunner, GeminiRunner, OpenAIRunner, RoutingRunner, run } from 'megaswarm';
 
 await run({ scriptPath: 'review.js', runner: new CodexRunner() }).promise;
 ```
 
 - `AnthropicRunner({ client?, maxTurns?, maxTokens?, structuredMode? })`
-- `CodexRunner({ model?, ignoreUserConfig?, customToolsMcp?, minimal? })`: `minimal` (default `true`) runs agents without your Codex MCP servers and ambient features. See [Runners](/maestro/runners#codex).
+- `CodexRunner({ model?, ignoreUserConfig?, customToolsMcp?, minimal? })`: `minimal` (default `true`) runs agents without your Codex MCP servers and ambient features. See [Runners](/megaswarm/runners#codex).
 - `GeminiRunner({ apiKey?, model?, maxTurns?, maxTokens?, structuredMode?, store? })`: uses `GEMINI_API_KEY` or `GOOGLE_API_KEY` unless `apiKey` is supplied; `model` overrides the workflow model for every agent it runs.
 - `GatewayRunner({ apiKey?, maxTurns?, maxTokens?, structuredMode? })`: uses `AI_GATEWAY_API_KEY` unless `apiKey` is supplied; defaults to `submit-tool` for schema answers.
 - `OpenAIRunner({ apiKey?, baseURL?, maxTurns?, maxTokens?, maxRetries?, structuredMode? })`: calls the OpenAI Responses API with `OPENAI_API_KEY` unless `apiKey` is supplied; defaults to `submit-tool` for schema answers.
 - `RoutingRunner({ anthropic?, codex?, gemini?, route? })`
 - `FakeRunner`, for tests and dry runs: it answers from the schema and never touches the network.
 
-Maestro records `runner.dryRun` when a run starts. `FakeRunner` sets it to `true`. Set it on any custom runner that simulates responses. Other runners default to live mode. Resuming or replaying a run in a different mode rejects with `run_mode_mismatch` before any agent starts.
+Megaswarm records `runner.dryRun` when a run starts. `FakeRunner` sets it to `true`. Set it on any custom runner that simulates responses. Other runners default to live mode. Resuming or replaying a run in a different mode rejects with `run_mode_mismatch` before any agent starts.
 
-A runner of your own is any object with `run(req): Promise<RunResult>`. If it can send a model other than `req.model` (its own setting, a default, a mapping), return the ID it really sent as `RunResult.model`, or `null` when it cannot name that model. Maestro records the value with the call. `maestro eval` prices the call at a reported ID and gives no estimate for `null`. A runner that leaves the field unset is priced at the requested model. The built-in runners report it; `CodexRunner` returns `null` when your Codex configuration picks the model, because it does not learn which one that is.
+A runner of your own is any object with `run(req): Promise<RunResult>`. If it can send a model other than `req.model` (its own setting, a default, a mapping), return the ID it really sent as `RunResult.model`, or `null` when it cannot name that model. Megaswarm records the value with the call. `megaswarm eval` prices the call at a reported ID and gives no estimate for `null`. A runner that leaves the field unset is priced at the requested model. The built-in runners report it; `CodexRunner` returns `null` when your Codex configuration picks the model, because it does not learn which one that is.
 
 A custom runner can expose a positive `maxRequestTokens` bound for budget estimates. `RoutingRunner` uses the largest declared bound among its configured runners without initializing unused providers.
 
@@ -120,7 +120,7 @@ await run({
 }).promise;
 ```
 
-See [Runners](/maestro/runners) for model capabilities and CLI/MCP setup.
+See [Runners](/megaswarm/runners) for model capabilities and CLI/MCP setup.
 
 ## Giving the Workflow tool to your own agent
 
@@ -128,10 +128,10 @@ If you run your own agent loop on the Claude API, you can hand it the same `Work
 
 ```ts
 import Anthropic from '@anthropic-ai/sdk';
-import { handleWorkflowToolCall, maestroToolDefinition, toToolResultBlock } from 'maestro-workflows';
+import { handleWorkflowToolCall, megaswarmToolDefinition, toToolResultBlock } from 'megaswarm';
 
 const client = new Anthropic();
-const tools = [maestroToolDefinition() /* , your other tools */];
+const tools = [megaswarmToolDefinition() /* , your other tools */];
 
 // When the model calls the Workflow tool:
 const res = await handleWorkflowToolCall(toolUse.input, {
@@ -142,14 +142,14 @@ const res = await handleWorkflowToolCall(toolUse.input, {
 messages.push({ role: 'user', content: [toToolResultBlock(toolUse.id, res)] });
 ```
 
-- `maestroToolDefinition()` returns the tool definition. Its description tells the model when a workflow is worth starting and when it is not.
+- `megaswarmToolDefinition()` returns the tool definition. Its description tells the model when a workflow is worth starting and when it is not.
 - `handleWorkflowToolCall()` validates the call, starts the run in the background and returns at once. A bad call returns `{ is_error: true, content }`; it does not throw.
 - The result arrives through `onComplete` as `{ ok: true, result }` or `{ ok: false, error }`.
 
 Runs started this way are controlled by id:
 
 ```ts
-import { liveWorkflowAgents, sendWorkflowAgentMessage, skipWorkflowAgent, stopWorkflowRun } from 'maestro-workflows';
+import { liveWorkflowAgents, sendWorkflowAgentMessage, skipWorkflowAgent, stopWorkflowRun } from 'megaswarm';
 
 liveWorkflowAgents(runId);        // live snapshots, or null once the run has ended
 sendWorkflowAgentMessage(runId, id, 'Focus on cancellation.'); // queued receipt, or null if unavailable
@@ -166,7 +166,7 @@ Custom runners can report public activity with `req.onProgress?.(...)` and regis
 To make your main loop's workflows share one pool, create a `Budget` and pass the same instance to every call:
 
 ```ts
-import { Budget } from 'maestro-workflows';
+import { Budget } from 'megaswarm';
 
 const budget = new Budget({ total: 2_000_000 });
 await handleWorkflowToolCall(input, { budget });
@@ -175,7 +175,7 @@ await handleWorkflowToolCall(input, { budget });
 ## Reading runs
 
 ```ts
-import { readEntries, readOutcome, readTrace } from 'maestro-workflows';
+import { readEntries, readOutcome, readTrace } from 'megaswarm';
 
 const rows = await readEntries(runDir);     // the journal's rows
 const outcome = await readOutcome(runDir);  // { ok, result } or { ok: false, error }; undefined while running
@@ -186,7 +186,7 @@ const outcome = await readOutcome(runDir);  // { ok, result } or { ok: false, er
 `replay()` forks an earlier run into a new run. Eligible calls before the chosen node reuse the source journal. The chosen node, later agents and all board participants run live. The source run directory is not changed, so the two runs can be compared.
 
 ```ts
-import { replay } from 'maestro-workflows';
+import { replay } from 'megaswarm';
 
 const handle = replay({ fromRunId: '20261120-101500-a1b2c3', from: 'judge', scriptPath: 'review.js' });
 const result = await handle.promise;
@@ -197,7 +197,7 @@ const result = await handle.promise;
 | Option | Meaning |
 |---|---|
 | `fromRunId` | The source run. It must be stored under the same `stateDir`. Required. |
-| `from` | The node to run live from. Without it, Maestro copies eligible `ok` calls. Board participants always run again. |
+| `from` | The node to run live from. Without it, Megaswarm copies eligible `ok` calls. Board participants always run again. |
 
 `from` selects a node of the source run's last attempt, in this order:
 
@@ -207,7 +207,7 @@ const result = await handle.promise;
 - a bare index,
 - a key prefix, when exactly one agent matches.
 
-When you supply `from`, Maestro checks the [call order of the last attempt](/maestro/runs#time-travel-replay) before creating the fork. A missing or stale record rejects the replay. Resume the source run to rebuild it.
+When you supply `from`, Megaswarm checks the [call order of the last attempt](/megaswarm/runs#time-travel-replay) before creating the fork. A missing or stale record rejects the replay. Resume the source run to rebuild it.
 
 An ambiguous label or key prefix fails and lists the indexes to use instead. A selector that matches nothing fails and lists some of the available nodes. Both fail before the new run directory is created.
 
@@ -215,14 +215,14 @@ Without `script`, `scriptPath` or `name`, the source run's `script.js` is reused
 
 `replay(opts)` is a wrapper around `run({ ...opts, replayFrom: { runId, from } })`. `run()` accepts `replayFrom` directly, but not together with `resumeFromRunId`.
 
-The new run records its source in `run.json` (`replayedFrom`: source run, `from`, seeded and invalidated agent counts) and in its first `run_start` event. Seeded agents count as cache hits, and their tokens stay charged to the run that first executed them. See [`maestro replay`](/maestro/cli#maestro-replay) for the command.
+The new run records its source in `run.json` (`replayedFrom`: source run, `from`, seeded and invalidated agent counts) and in its first `run_start` event. Seeded agents count as cache hits, and their tokens stay charged to the run that first executed them. See [`megaswarm replay`](/megaswarm/cli#megaswarm-replay) for the command.
 
 ### From a tool call
 
-`handleWorkflowReplayCall(input, ctx)` is the replay counterpart of `handleWorkflowToolCall()`, with the input of the [`WorkflowReplay`](/maestro/claude-code#workflowreplay) tool and the same context:
+`handleWorkflowReplayCall(input, ctx)` is the replay counterpart of `handleWorkflowToolCall()`, with the input of the [`WorkflowReplay`](/megaswarm/claude-code#workflowreplay) tool and the same context:
 
 ```ts
-import { handleWorkflowReplayCall } from 'maestro-workflows';
+import { handleWorkflowReplayCall } from 'megaswarm';
 
 const res = await handleWorkflowReplayCall(
   { fromRunId, from: 'judge' },
@@ -238,7 +238,7 @@ It validates the input and the source run, starts the replay in the background, 
 `runEval()` runs one workflow across a set of cases, grades each result and saves the record as `<stateDir>/evals/<evalId>/eval.json`. Each case is its own run.
 
 ```ts
-import { formatEvalSummary, runEval } from 'maestro-workflows';
+import { formatEvalSummary, runEval } from 'megaswarm';
 
 const record = await runEval({
   scriptPath: 'classify.js',
@@ -274,14 +274,14 @@ A case is graded by the first of these that applies:
 4. `expected`, compared with deep equality.
 5. Otherwise the case passes when the workflow returns anything but `null` or `undefined`.
 
-Each case result has its `status` (`pass`, `fail` or `error`), `score`, `reason`, `runId`, tokens, journal cache hits and an estimated cost. A case that passes while some of its agents returned `null` or were skipped is marked `degraded`. The summary adds the pass rate, average score, token totals, cost and cache ratios. Costs are estimated from each call's recorded model, as described under [`maestro eval`](/maestro/cli#maestro-eval).
+Each case result has its `status` (`pass`, `fail` or `error`), `score`, `reason`, `runId`, tokens, journal cache hits and an estimated cost. A case that passes while some of its agents returned `null` or were skipped is marked `degraded`. The summary adds the pass rate, average score, token totals, cost and cache ratios. Costs are estimated from each call's recorded model, as described under [`megaswarm eval`](/megaswarm/cli#megaswarm-eval).
 
 ### Comparing two evals
 
 ```ts
-import { diffEvalRuns, formatEvalDiff } from 'maestro-workflows';
+import { diffEvalRuns, formatEvalDiff } from 'megaswarm';
 
-const diff = await diffEvalRuns('.maestro', 'v1', 'v2');
+const diff = await diffEvalRuns('.megaswarm', 'v1', 'v2');
 console.log(formatEvalDiff(diff));
 if (diff.cases.regressions.length > 0) process.exitCode = 1;
 ```
@@ -292,10 +292,10 @@ if (diff.cases.regressions.length > 0) process.exitCode = 1;
 
 ## Inspecting a run
 
-`inspectRun()` builds the diagnostic report that [`maestro inspect`](/maestro/cli#maestro-inspect) and the [`WorkflowInspect`](/maestro/claude-code#workflowinspect) tool print:
+`inspectRun()` builds the diagnostic report that [`megaswarm inspect`](/megaswarm/cli#megaswarm-inspect) and the [`WorkflowInspect`](/megaswarm/claude-code#workflowinspect) tool print:
 
 ```ts
-import { formatInspectMarkdown, inspectRun } from 'maestro-workflows';
+import { formatInspectMarkdown, inspectRun } from 'megaswarm';
 
 const report = await inspectRun(handle.runDir, handle.runId, { compact: true });
 console.log(formatInspectMarkdown(report));

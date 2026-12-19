@@ -2,7 +2,7 @@
   "$schema": "https://mintlify.com/docs.json",
   "theme": "mint",
   "name": "Care Research",
-  "description": "Documentation for Maestro, multi-agent workflows driven by a script; Latent, a film and scanner emulator for the browser; and BVAR, Bayesian vector autoregressions with a verdict on whether a model change improves the forecasts.",
+  "description": "Documentation for Megaswarm, multi-agent workflows driven by a script; Latent, a film and scanner emulator for the browser; and BVAR, Bayesian vector autoregressions with a verdict on whether a model change improves the forecasts.",
   "favicon": "/favicon.svg",
   "colors": {
     "primary": "#B4532A",
@@ -12,33 +12,33 @@
   "navigation": {
     "products": [
       {
-        "product": "Maestro",
+        "product": "Megaswarm",
         "description": "Multi-agent workflows",
         "icon": "diagram-project",
         "groups": [
           {
             "group": "Get started",
             "pages": [
-              "maestro/index",
-              "maestro/quickstart",
-              "maestro/getting-started"
+              "megaswarm/index",
+              "megaswarm/quickstart",
+              "megaswarm/getting-started"
             ]
           },
           {
             "group": "Workflows",
             "pages": [
-              "maestro/workflows",
-              "maestro/agents-and-tools",
-              "maestro/runners",
-              "maestro/runs"
+              "megaswarm/workflows",
+              "megaswarm/agents-and-tools",
+              "megaswarm/runners",
+              "megaswarm/runs"
             ]
           },
           {
-            "group": "Using Maestro",
+            "group": "Using Megaswarm",
             "pages": [
-              "maestro/cli",
-              "maestro/claude-code",
-              "maestro/library"
+              "megaswarm/cli",
+              "megaswarm/claude-code",
+              "megaswarm/library"
             ]
           }
         ]
@@ -85,39 +85,83 @@
   "redirects": [
     {
       "source": "/quickstart",
-      "destination": "/maestro/quickstart"
+      "destination": "/megaswarm/quickstart"
     },
     {
       "source": "/getting-started",
-      "destination": "/maestro/getting-started"
+      "destination": "/megaswarm/getting-started"
     },
     {
       "source": "/workflows",
-      "destination": "/maestro/workflows"
+      "destination": "/megaswarm/workflows"
     },
     {
       "source": "/agents-and-tools",
-      "destination": "/maestro/agents-and-tools"
+      "destination": "/megaswarm/agents-and-tools"
     },
     {
       "source": "/runners",
-      "destination": "/maestro/runners"
+      "destination": "/megaswarm/runners"
     },
     {
       "source": "/runs",
-      "destination": "/maestro/runs"
+      "destination": "/megaswarm/runs"
     },
     {
       "source": "/cli",
-      "destination": "/maestro/cli"
+      "destination": "/megaswarm/cli"
     },
     {
       "source": "/claude-code",
-      "destination": "/maestro/claude-code"
+      "destination": "/megaswarm/claude-code"
     },
     {
       "source": "/library",
-      "destination": "/maestro/library"
+      "destination": "/megaswarm/library"
+    },
+    {
+      "source": "/maestro",
+      "destination": "/megaswarm"
+    },
+    {
+      "source": "/maestro/index",
+      "destination": "/megaswarm"
+    },
+    {
+      "source": "/maestro/quickstart",
+      "destination": "/megaswarm/quickstart"
+    },
+    {
+      "source": "/maestro/getting-started",
+      "destination": "/megaswarm/getting-started"
+    },
+    {
+      "source": "/maestro/workflows",
+      "destination": "/megaswarm/workflows"
+    },
+    {
+      "source": "/maestro/agents-and-tools",
+      "destination": "/megaswarm/agents-and-tools"
+    },
+    {
+      "source": "/maestro/runners",
+      "destination": "/megaswarm/runners"
+    },
+    {
+      "source": "/maestro/runs",
+      "destination": "/megaswarm/runs"
+    },
+    {
+      "source": "/maestro/cli",
+      "destination": "/megaswarm/cli"
+    },
+    {
+      "source": "/maestro/claude-code",
+      "destination": "/megaswarm/claude-code"
+    },
+    {
+      "source": "/maestro/library",
+      "destination": "/megaswarm/library"
     }
   ]
 }

@@ -1,5 +1,5 @@
 // Workflow tool "cwd": one server (one Claude Code session folder) can point a run at another
-// directory. The run's agents work there, writers branch from that repo, and .maestro lives there.
+// directory. The run's agents work there, writers branch from that repo, and .megaswarm lives there.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-tool-cwd-')));
+  const d = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-tool-cwd-')));
   dirs.push(d);
   return d;
 }
@@ -51,7 +51,7 @@ async function makeRepo(): Promise<string> {
 const SCRIPT = `export const meta = { name: 't', description: 'd' };
 return await agent('hello');`;
 
-/** A server context rooted at `serverCwd`, with no stateDir override (the default <cwd>/.maestro). */
+/** A server context rooted at `serverCwd`, with no stateDir override (the default <cwd>/.megaswarm). */
 function server(serverCwd: string, runner: FakeRunner) {
   let resolve!: (v: { runId: string; outcome: WorkflowOutcome }) => void;
   const done = new Promise<{ runId: string; outcome: WorkflowOutcome }>((r) => {
@@ -67,7 +67,7 @@ function server(serverCwd: string, runner: FakeRunner) {
 }
 
 describe('Workflow tool cwd', () => {
-  it('moves the run: agents work in cwd and the run is journaled under <cwd>/.maestro', async () => {
+  it('moves the run: agents work in cwd and the run is journaled under <cwd>/.megaswarm', async () => {
     const serverCwd = await tmp();
     const target = path.join(serverCwd, 'other');
     await mkdir(target);
@@ -76,10 +76,10 @@ describe('Workflow tool cwd', () => {
     // Relative to the server's directory.
     const res = await handleWorkflowToolCall({ script: SCRIPT, cwd: 'other' }, ctx);
     if ('is_error' in res) throw new Error(res.content);
-    expect(res.scriptPath).toBe(path.join(target, '.maestro', 'runs', res.runId, 'script.js'));
+    expect(res.scriptPath).toBe(path.join(target, '.megaswarm', 'runs', res.runId, 'script.js'));
     expect((await done).outcome.ok).toBe(true);
     expect(runner.calls.map((c) => c.cwd)).toEqual([target]);
-    expect(existsSync(path.join(serverCwd, '.maestro'))).toBe(false);
+    expect(existsSync(path.join(serverCwd, '.megaswarm'))).toBe(false);
   });
 
   it('null or empty cwd keeps the server directory', async () => {
@@ -89,7 +89,7 @@ describe('Workflow tool cwd', () => {
       const { ctx, done } = server(serverCwd, runner);
       const res = await handleWorkflowToolCall({ script: SCRIPT, cwd }, ctx);
       if ('is_error' in res) throw new Error(res.content);
-      expect(res.scriptPath.startsWith(path.join(serverCwd, '.maestro', 'runs'))).toBe(true);
+      expect(res.scriptPath.startsWith(path.join(serverCwd, '.megaswarm', 'runs'))).toBe(true);
       await done;
       expect(runner.calls[0]?.cwd).toBe(serverCwd);
     }

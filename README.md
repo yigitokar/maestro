@@ -1,8 +1,8 @@
-# Maestro
+# Megaswarm
 
-[**Docs**](https://docs.careresearch.ai/maestro) · [Quickstart](https://docs.careresearch.ai/maestro/quickstart) · [Examples](#examples) · [CLI](https://docs.careresearch.ai/maestro/cli) · [npm](https://www.npmjs.com/package/maestro-workflows)
+[**Docs**](https://docs.careresearch.ai/megaswarm) · [Quickstart](https://docs.careresearch.ai/megaswarm/quickstart) · [Examples](#examples) · [CLI](https://docs.careresearch.ai/megaswarm/cli)
 
-**Maestro runs a team of AI agents from one JavaScript file.** Each agent starts with a fresh context. Your code decides which agents run in parallel, how to check their answers, and what to pass to the next step.
+**Megaswarm runs a team of AI agents from one JavaScript file.** Each agent starts with a fresh context. Your code decides which agents run in parallel, how to check their answers, and what to pass to the next step.
 
 <!-- SWARM emote by rayfung2015 https://7tv.app/emotes/01M9R8BVCKRXK22H9XV92D2Q7Z -->
 [<img src=".github/assets/swarm.gif" width="105" align="middle" alt="Watch xQc call for a swarm">][swarm] &nbsp;[▶ xQc · Swarm it (0:17)][swarm]
@@ -13,19 +13,33 @@ The design and the contracts are in [docs/spec.md](docs/spec.md) (v0.3.2, writte
 
 ## Install
 
-Node 22.18 or later is required. The package is published on npm as `maestro-workflows`:
+Build Megaswarm from the repository with Node.js 22.18 or later. The first npm release under the new name is pending.
 
 ```bash
-npm install -g maestro-workflows
+git clone https://github.com/yigitokar/maestro.git megaswarm
+cd megaswarm
+npm ci
+npm run build
+npm pack
+npm install -g ./megaswarm-1.7.0.tgz
+megaswarm --help
 ```
 
-The command is `maestro`. To run it without an install, write `npx -y maestro-workflows` in its place. To use it from Claude Code without writing code, see the [Quickstart](https://docs.careresearch.ai/maestro/quickstart) page.
+For Claude Code, see the [Quickstart](https://docs.careresearch.ai/megaswarm/quickstart).
 
-If you work in this repository, the command is `node bin/maestro` after `npm install` and `npm run build`. The examples below use this form.
+If you work in this repository, the command is `node bin/megaswarm` after `npm install` and `npm run build`. The examples below use this form.
 
 The package is ESM. Its model clients are the Anthropic TypeScript SDK (`@anthropic-ai/sdk`) and, for the Gemini runner, Google's `@google/genai`. It also brings `zod`, `acorn` and, for the MCP server, `@modelcontextprotocol/sdk`. The default Anthropic runner needs the `ANTHROPIC_API_KEY` environment variable. The Gemini runner needs `GEMINI_API_KEY` (or `GOOGLE_API_KEY`). The Codex runner uses the Codex CLI, installed and signed in. The Gateway runner uses `AI_GATEWAY_API_KEY` for Vercel AI Gateway. The OpenAI runner uses `OPENAI_API_KEY` and calls OpenAI over `fetch`, with no extra package. The tests and `--dry-run` never touch the network.
 
-Runs are stored under `.maestro/` in the working directory (`runs/<runId>/`, `worktrees/`, `workflows/`, `tools/`). Add this directory to the `.gitignore` of your own repository.
+Runs are stored under `.megaswarm/` in the working directory (`runs/<runId>/`, `worktrees/`, `workflows/`, `tools/`). Add this directory to the `.gitignore` of your own repository.
+
+### Upgrading from Maestro
+
+For an existing Node project, install the local tarball and import from `megaswarm`. Change `maestro` to `megaswarm` in scripts. If your MCP configuration uses `npx -y maestro-workflows`, replace that part with the installed command `megaswarm` and keep the runner flags.
+
+Existing projects with only `.maestro/` keep using it for runs, workflows, custom tools and discussion settings. Leave it in place if you have active Git worktrees. When both directories exist, `.megaswarm/` takes precedence. Use `megaswarm runs --state-dir .maestro` to list the older runs.
+
+The library now exports `MegaswarmError`, `megaswarmToolDefinition` and `megaswarmToolDefinitionFor`. The original names remain available as aliases.
 
 ## The first script
 
@@ -66,7 +80,7 @@ return confirmed
 Run it:
 
 ```bash
-node bin/maestro run review.js --args '{"diffRef":"main...HEAD"}' --budget 300k
+node bin/megaswarm run review.js --args '{"diffRef":"main...HEAD"}' --budget 300k
 ```
 
 Add `--dry-run` to try the workflow offline with answers generated from the schema. Include `--dry-run` again to resume or replay it. To switch between dry and live execution, start a new run.
@@ -74,15 +88,15 @@ Add `--dry-run` to try the workflow offline with answers generated from the sche
 After editing the script, use the live run's ID to reuse successful calls and set a budget for the new attempt.
 
 ```bash
-node bin/maestro run review.js --resume <runId> --budget 300k
+node bin/megaswarm run review.js --resume <runId> --budget 300k
 ```
 
-In this example, Maestro reruns changed calls, calls whose inputs changed as a result, and any failed or skipped calls.
+In this example, Megaswarm reruns changed calls, calls whose inputs changed as a result, and any failed or skipped calls.
 
 As a library:
 
 ```ts
-import { run, AnthropicRunner, attachTerminalProgress } from 'maestro-workflows';
+import { run, AnthropicRunner, attachTerminalProgress } from 'megaswarm';
 
 const handle = run({ scriptPath: 'review.js', args: { diffRef: 'main...HEAD' }, budget: 300_000 });
 const detach = attachTerminalProgress(handle);       // progress tree on stderr
@@ -97,21 +111,21 @@ detach();
 If the Codex CLI is installed and signed in with a ChatGPT account, the agents can run on the Codex plan. `ANTHROPIC_API_KEY` is not needed. Each agent gets its own Codex process; normal workflow runs use `codex app-server` for live steering, and fall back to `codex exec` (without live messages) when the installed CLI has no app-server:
 
 ```bash
-node bin/maestro run review.js --runner codex --args '{"diffRef":"main...HEAD"}' --concurrency 4
-node bin/maestro mcp --runner codex --concurrency 4
+node bin/megaswarm run review.js --runner codex --args '{"diffRef":"main...HEAD"}' --concurrency 4
+node bin/megaswarm mcp --runner codex --concurrency 4
 ```
 
 As a library:
 
 ```ts
-import { CodexRunner, run } from 'maestro-workflows';
+import { CodexRunner, run } from 'megaswarm';
 
 const result = await run({ scriptPath: 'review.js', runner: new CodexRunner() }).promise;
 ```
 
-The default of `--runner` is `anthropic`. `codex` runs all agents through the Codex CLI. `gemini` runs all agents through `GeminiRunner` (see below). `auto` (`RoutingRunner`) routes each call by its model name (`claude-*` / `anthropic/*` → `AnthropicRunner`, `gemini-*` / `gemma-*` / `google/*` → `GeminiRunner`, other models such as `gpt-*` / `o3` / `codex-*` → `CodexRunner`). So in one run, for example, a Gemini ingestion step, GPT/Codex finders and a Claude Opus jury can share the same journal, semaphore, budget and worktree pool. Each routed runner is built on its first call, so `auto` needs only the keys of the models the script uses. `--dry-run` overrides the chosen runner. The model order is `new CodexRunner({ model })`, then the workflow's `model` option (including `--model`), then the Codex config default. A workflow model that starts with `claude-` is not sent to Codex, so Maestro's default Claude model does not change the Codex model. `effort: 'low' | 'medium' | 'high' | 'xhigh'` passes through unchanged and `'max'` is sent as `'xhigh'`. Without an effort, the Codex default applies.
+The default of `--runner` is `anthropic`. `codex` runs all agents through the Codex CLI. `gemini` runs all agents through `GeminiRunner` (see below). `auto` (`RoutingRunner`) routes each call by its model name (`claude-*` / `anthropic/*` → `AnthropicRunner`, `gemini-*` / `gemma-*` / `google/*` → `GeminiRunner`, other models such as `gpt-*` / `o3` / `codex-*` → `CodexRunner`). So in one run, for example, a Gemini ingestion step, GPT/Codex finders and a Claude Opus jury can share the same journal, semaphore, budget and worktree pool. Each routed runner is built on its first call, so `auto` needs only the keys of the models the script uses. `--dry-run` overrides the chosen runner. The model order is `new CodexRunner({ model })`, then the workflow's `model` option (including `--model`), then the Codex config default. A workflow model that starts with `claude-` is not sent to Codex, so Megaswarm's default Claude model does not change the Codex model. `effort: 'low' | 'medium' | 'high' | 'xhigh'` passes through unchanged and `'max'` is sent as `'xhigh'`. Without an effort, the Codex default applies.
 
-Codex uses its own shell tools for built-in operations. Custom `ToolDef` tools that are not built in are bridged to the Codex process through a temporary stdio MCP server (`maestro_tools`) by default (turn this off with `customToolsMcp: false`). The bridge opens no socket. It runs the `tool.run(input, ctx)` function in the main Maestro process through an atomic file queue in a temporary directory, with `AbortSignal` support, and records the calls in the agent's trace. An agent without isolation runs in the `read-only` sandbox, an agent in a worktree in the `workspace-write` sandbox. A writer does not commit inside Codex. It leaves its changes in the working tree. A real execution on 2026-11-07 showed that the Codex sandbox keeps the `.git` metadata read-only and that passing the shared Git directory with `--add-dir` does not change this. After a successful isolated agent that was not cancelled, the runner commits with the user's Git identity if there are changes. The message starts with `maestro(codex): ` and is cut to 72 characters in total from the first line of the task prompt. A failed agent is not committed, and the dirty worktree stays for inspection. If the runner's commit fails, the result is `null` too, with the error information.
+Codex uses its own shell tools for built-in operations. Custom `ToolDef` tools that are not built in are bridged to the Codex process through a temporary stdio MCP server (`megaswarm_tools`) by default (turn this off with `customToolsMcp: false`). The bridge opens no socket. It runs the `tool.run(input, ctx)` function in the main Megaswarm process through an atomic file queue in a temporary directory, with `AbortSignal` support, and records the calls in the agent's trace. An agent without isolation runs in the `read-only` sandbox, an agent in a worktree in the `workspace-write` sandbox. A writer does not commit inside Codex. It leaves its changes in the working tree. A real execution on 2026-11-07 showed that the Codex sandbox keeps the `.git` metadata read-only and that passing the shared Git directory with `--add-dir` does not change this. After a successful isolated agent that was not cancelled, the runner commits with the user's Git identity if there are changes. The message starts with `megaswarm(codex): ` and is cut to 72 characters in total from the first line of the task prompt. A failed agent is not committed, and the dirty worktree stays for inspection. If the runner's commit fails, the result is `null` too, with the error information.
 
 The user's Codex config is read by default. In the API, `ignoreUserConfig: true` or exec-only `extraArgs` retain the legacy `codex exec` transport without live messaging. Direct runner calls without the host message hook also use exec. Each concurrent agent is its own process, so watch memory use at high `--concurrency` values. Prompts travel over stdin, avoiding command-line argument limits.
 
@@ -124,24 +138,24 @@ A result requires a completed Codex turn and valid final output. App-server is c
 Set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) in the environment, then choose the `gemini` runner:
 
 ```bash
-node bin/maestro run review.js --runner gemini --model gemini-4-hydrogen --args '{"diffRef":"main...HEAD"}'
-node bin/maestro mcp --runner gemini --model gemini-4-carbon
+node bin/megaswarm run review.js --runner gemini --model gemini-4-hydrogen --args '{"diffRef":"main...HEAD"}'
+node bin/megaswarm mcp --runner gemini --model gemini-4-carbon
 ```
 
 As a library:
 
 ```ts
-import { GeminiRunner, run } from 'maestro-workflows';
+import { GeminiRunner, run } from 'megaswarm';
 
 const result = await run({ scriptPath: 'review.js', runner: new GeminiRunner() }).promise;
 ```
 
 `GeminiRunner({ apiKey?, model?, maxTurns?, maxTokens?, structuredMode?, store? })` uses Google's Interactions API through `@google/genai`. It keeps the step history on the client (`store: false` by default), so repository contents are not retained on Google's side, and it carries thought signatures across turns.
 
-- **Model.** `new GeminiRunner({ model })` overrides the model of every agent it runs. Otherwise the agent's model is sent. A Claude model, such as Maestro's default, is not sent to Gemini: the runner falls back to `gemini-4-hydrogen`, as Codex falls back to its own default. Supported: `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite` and `gemma-4-31b-it`. A `google/` prefix is stripped.
+- **Model.** `new GeminiRunner({ model })` overrides the model of every agent it runs. Otherwise the agent's model is sent. A Claude model, such as Megaswarm's default, is not sent to Gemini: the runner falls back to `gemini-4-hydrogen`, as Codex falls back to its own default. Supported: `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-argon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite` and `gemma-4-31b-it`. A `google/` prefix is stripped.
 - **Effort.** `low`, `medium` and `high` map to Gemini's `thinking_level`; `xhigh` and `max` are sent as `high`.
 - **Schema answers.** `two-stage` (default), `submit-tool` or `single-stage`, through `--structured-mode` or `structuredMode`.
-- **PDFs.** An agent's `pdfs` option (base64 PDF files) is sent to Gemini as document blocks before the prompt. The other runners reject it. See [Runners](docs/maestro/runners.md#pdf-documents).
+- **PDFs.** An agent's `pdfs` option (base64 PDF files) is sent to Gemini as document blocks before the prompt. The other runners reject it. See [Runners](docs/megaswarm/runners.md#pdf-documents).
 - **The rest.** Built-in and custom tools, worktree writers and the commit reminder, live messages (`canMessage: true`) and token accounting, including cached input and thought tokens, work as in the Anthropic runner.
 
 ## Running agents through Vercel AI Gateway
@@ -149,11 +163,11 @@ const result = await run({ scriptPath: 'review.js', runner: new GeminiRunner() }
 Set `AI_GATEWAY_API_KEY` in the environment, then choose a model from the [Gateway model catalog](https://ai-gateway.vercel.sh/v1/models):
 
 ```bash
-node bin/maestro run review.js --runner gateway --model openai/gpt-5.4 --args '{"diffRef":"main...HEAD"}'
-node bin/maestro mcp --runner gateway --model openai/gpt-5.4
+node bin/megaswarm run review.js --runner gateway --model openai/gpt-5.4 --args '{"diffRef":"main...HEAD"}'
+node bin/megaswarm mcp --runner gateway --model openai/gpt-5.4
 ```
 
-The existing SDK sends requests through Gateway's [Anthropic-compatible Messages API](https://vercel.com/docs/ai-gateway/sdks-and-apis/anthropic-messages-api). No additional package or Anthropic key is needed. Models must use their exact `provider/model` IDs; Maestro does not convert direct-provider names or choose a Gateway default.
+The existing SDK sends requests through Gateway's [Anthropic-compatible Messages API](https://vercel.com/docs/ai-gateway/sdks-and-apis/anthropic-messages-api). No additional package or Anthropic key is needed. Models must use their exact `provider/model` IDs; Megaswarm does not convert direct-provider names or choose a Gateway default.
 
 `--model` supplies the workflow default. Inside a workflow, override it for any agent:
 
@@ -167,29 +181,29 @@ const verdict = await agent(`Verify these findings: ${findings}`, {
 To connect it to Codex, start Codex with `AI_GATEWAY_API_KEY` in its environment and register the server:
 
 ```bash
-codex mcp add maestro -- npx -y maestro-workflows mcp --runner gateway --model openai/gpt-5.4
+codex mcp add megaswarm -- megaswarm mcp --runner gateway --model openai/gpt-5.4
 ```
 
 Codex writes and starts the workflows; their agents use Gateway and are billed through the Gateway key. `--runner gateway` applies to every agent, including those with different model providers. `--runner auto` keeps routing by model name between direct Claude, Gemini and Codex; it does not use Gateway.
 
-Gateway defaults to `submit-tool` for schema answers. Set `--structured-mode` to override it. Choose a language model that supports tool calling; structured output modes and `effort` support depend on the selected model. For library use, see [`GatewayRunner`](docs/maestro/library.md#runners).
+Gateway defaults to `submit-tool` for schema answers. Set `--structured-mode` to override it. Choose a language model that supports tool calling; structured output modes and `effort` support depend on the selected model. For library use, see [`GatewayRunner`](docs/megaswarm/library.md#runners).
 
 ## Running agents on OpenAI with your own key
 
 Set `OPENAI_API_KEY` in the environment, then choose an OpenAI model:
 
 ```bash
-node bin/maestro run review.js --runner openai --model gpt-6.2-astra --args '{"diffRef":"main...HEAD"}'
-node bin/maestro mcp --runner openai --model gpt-6.2-astra
+node bin/megaswarm run review.js --runner openai --model gpt-6.2-astra --args '{"diffRef":"main...HEAD"}'
+node bin/megaswarm mcp --runner openai --model gpt-6.2-astra
 ```
 
-Agents call the OpenAI Responses API directly and use Maestro's own tools. A Gateway-style `openai/<model>` ID is accepted too, so a script written for Gateway runs unchanged. Schema answers default to `submit-tool`. For details, see [Runners](docs/maestro/runners.md#openai); for library use, [`OpenAIRunner`](docs/maestro/library.md#runners).
+Agents call the OpenAI Responses API directly and use Megaswarm's own tools. A Gateway-style `openai/<model>` ID is accepted too, so a script written for Gateway runs unchanged. Schema answers default to `submit-tool`. For details, see [Runners](docs/megaswarm/runners.md#openai); for library use, [`OpenAIRunner`](docs/megaswarm/library.md#runners).
 
 ## Discuss a decision with three models
 
 ```bash
-maestro discuss "When one agent fails, should the entire workflow stop?" --dry-run
-maestro discuss "When one agent fails, should the entire workflow stop?" --viz
+megaswarm discuss "When one agent fails, should the entire workflow stop?" --dry-run
+megaswarm discuss "When one agent fails, should the entire workflow stop?" --viz
 ```
 
 The default panel is Neon (`gemini-4-neon`), Astra (`gpt-6.3-astra`) and Claude (`claude-opus-5-5`). A live run uses Gemini credentials (`GEMINI_API_KEY` or `GOOGLE_API_KEY`), the signed-in Codex CLI and Anthropic credentials (`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`). The participants can read project files. Their contributions are shared across providers.
@@ -198,7 +212,7 @@ Each model proposes an answer independently, challenges both peers, then replies
 
 Use `--models claude,neon,astra` to have Astra write the final brief, or supply three model IDs. Add `--json` for the full transcript and `--budget` to share an output-token budget across all rounds. The `--viz` flag also saves a standalone `discussion.html` in the run directory.
 
-You can route individual aliases through Vercel AI Gateway and use the desktop Codex CLI with a [project profile](docs/maestro/cli.md#maestro-discuss) in `.maestro/discuss.json`. When developing from a checkout, run `npm run build` and use `node bin/maestro discuss` to test that build. An older global installation may lack this command.
+You can route individual aliases through Vercel AI Gateway and use the desktop Codex CLI with a [project profile](docs/megaswarm/cli.md#megaswarm-discuss) in `.megaswarm/discuss.json`. When developing from a checkout, run `npm run build` and use `node bin/megaswarm discuss` to test that build. An older global installation may lack this command.
 
 ## Host API
 
@@ -215,9 +229,9 @@ This is the surface the script sees (spec "Seviye 1"). Beyond it there are only 
 | `budget` | `{ total, spent(), remaining() }` | Without a `total` it is null and `remaining()` is Infinity. |
 | `workflow(nameOrRef, args?)` | The return value of the child workflow | Nesting goes one level only; inside the child it throws. The same semaphore, counter and budget are shared. |
 
-`agent` opts: `label`, `phase`, [`board`](#shared-message-boards), `schema`, `model`, `effort` (`low` … `max`), `isolation: 'worktree'`, `tools`, `pdfs` (base64 PDF documents for Gemini nodes; see [Runners](docs/maestro/runners.md#pdf-documents)). The default tools are read-only: `read_file`, `grep`, `glob` and an allowlisted `bash` (ls, cat, git log/diff/status/show, rg, find). The path arguments of `bash` commands, like `read_file`, cannot leave the working directory. Commands run through `bash` and `shell` do not see the `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `AI_GATEWAY_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `OPENAI_API_KEY` variables. `write_file`, `edit_file`, `shell` and `git_commit` are given only with `isolation: 'worktree'`. A writer commits to the branch the runtime opened, `wf/<runId>/<label>`. In `AnthropicRunner`, a writer that finishes its work and forgets to call `git_commit` gets one reminder turn. At exit the branch, a clean status and at least one commit are verified from Git, and `branchName` is added to the result. Unknown keys in the `meta` block (for example the typo `maxAgent`) go to the log as a warning at the start of the run.
+`agent` opts: `label`, `phase`, [`board`](#shared-message-boards), `schema`, `model`, `effort` (`low` … `max`), `isolation: 'worktree'`, `tools`, `pdfs` (base64 PDF documents for Gemini nodes; see [Runners](docs/megaswarm/runners.md#pdf-documents)). The default tools are read-only: `read_file`, `grep`, `glob` and an allowlisted `bash` (ls, cat, git log/diff/status/show, rg, find). The path arguments of `bash` commands, like `read_file`, cannot leave the working directory. Commands run through `bash` and `shell` do not see the `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `AI_GATEWAY_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `OPENAI_API_KEY` variables. `write_file`, `edit_file`, `shell` and `git_commit` are given only with `isolation: 'worktree'`. A writer commits to the branch the runtime opened, `wf/<runId>/<label>`. In `AnthropicRunner`, a writer that finishes its work and forgets to call `git_commit` gets one reminder turn. At exit the branch, a clean status and at least one commit are verified from Git, and `branchName` is added to the result. Unknown keys in the `meta` block (for example the typo `maxAgent`) go to the log as a warning at the start of the run.
 
-`AnthropicRunner` supports three structured output modes for agents with a schema (`--structured-mode` / `structuredMode`): `two-stage` (the default, the two-stage parse of spec 3.2), `submit-tool` (adds the schema to the Stage 1 tool list as the strict `__maestro_submit_result` tool; this stops Stage 2 from breaking the prompt cache of the transcript) and `single-stage` (gives the `output_config.format` schema directly to the Stage 1 requests).
+`AnthropicRunner` supports three structured output modes for agents with a schema (`--structured-mode` / `structuredMode`): `two-stage` (the default, the two-stage parse of spec 3.2), `submit-tool` (adds the schema to the Stage 1 tool list as the strict `__megaswarm_submit_result` tool; this stops Stage 2 from breaking the prompt cache of the transcript) and `single-stage` (gives the `output_config.format` schema directly to the Stage 1 requests).
 
 ### Shared message boards
 
@@ -231,18 +245,18 @@ return await parallel([
 ])
 ```
 
-Maestro adds `board_post({ text })` and `board_read({})` to these agents. Posts become readable immediately. An active agent can get a short hint on its next tool step. A peer post never restarts a finished agent. Use the workflow script for inputs an agent must receive. Each resume or replay starts with empty boards and reruns participating agents. Posts are recorded in `events.jsonl`. Keep secrets off the board.
+Megaswarm adds `board_post({ text })` and `board_read({})` to these agents. Posts become readable immediately. An active agent can get a short hint on its next tool step. A peer post never restarts a finished agent. Use the workflow script for inputs an agent must receive. Each resume or replay starts with empty boards and reruns participating agents. Posts are recorded in `events.jsonl`. Keep secrets off the board.
 
-Open `maestro viz <runId>` and click a dot on the timeline to see the post and which agents read it. `maestro inspect` and `WorkflowInspect` also include the relevant board history. A read means the tool returned the post to an agent.
+Open `megaswarm viz <runId>` and click a dot on the timeline to see the post and which agents read it. `megaswarm inspect` and `WorkflowInspect` also include the relevant board history. A read means the tool returned the post to an agent.
 
-See [how delivery works](docs/maestro/agents-and-tools.md#shared-message-boards) and the [example workflow](examples/workflows/shared-board.js).
+See [how delivery works](docs/megaswarm/agents-and-tools.md#shared-message-boards) and the [example workflow](examples/workflows/shared-board.js).
 
 ### Custom tools
 
 To give agents an ability that is not built in (a paper or web search, a database, an internal API), define the tool outside the script. The script only selects its name:
 
 ```js
-// .maestro/tools/arxiv_search.js
+// .megaswarm/tools/arxiv_search.js
 export default {
   name: 'arxiv_search',
   description: 'Search arXiv papers. ...',
@@ -257,28 +271,28 @@ export default {
 const papers = await agent('Find papers on DML', { tools: ['read_file', 'arxiv_search'] })
 ```
 
-- The directory is `.maestro/tools/` by default and changes with `--tools-dir`. Each `*.js`/`*.mjs` file does an `export default` of one tool or an array of tools. Files that start with `_` or `.` are helpers and are not loaded as tools. As a library, `run({ tools: [...] })` works too.
+- The directory is `.megaswarm/tools/` by default and changes with `--tools-dir`. Each `*.js`/`*.mjs` file does an `export default` of one tool or an array of tools. Files that start with `_` or `.` are helpers and are not loaded as tools. As a library, `run({ tools: [...] })` works too.
 - The checks are done before the run starts, and a bad definition stops the run from starting with `tool_invalid`: the name does not clash with a built-in tool or another definition, `write` is stated explicitly and the input schema is strict (`additionalProperties: false` on every object, every property in `required`; an optional field is made nullable).
 - A tool with `write: true` is a write tool and is given only with `isolation: 'worktree'`.
-- Tool code runs in Maestro's own process, not in the script's sandbox. It can reach the network. Giving a read-only agent a tool that reaches the network means the agent can send out what it reads.
-- The files under `.maestro/tools/` are executable code, like `package.json` scripts: Maestro loads them when a run starts, and `maestro mcp` loads them every time it lists its tools. Run Maestro only in repositories you trust.
-- The description of the Workflow tool lists the custom tools that exist (`maestro mcp` reads them from disk again on every `tools/list`), so the model that writes the script knows their names.
+- Tool code runs in Megaswarm's own process, not in the script's sandbox. It can reach the network. Giving a read-only agent a tool that reaches the network means the agent can send out what it reads.
+- The files under `.megaswarm/tools/` are executable code, like `package.json` scripts: Megaswarm loads them when a run starts, and `megaswarm mcp` loads them every time it lists its tools. Run Megaswarm only in repositories you trust.
+- The description of the Workflow tool lists the custom tools that exist (`megaswarm mcp` reads them from disk again on every `tools/list`), so the model that writes the script knows their names.
 - The journal key holds only the tool's name: changing the tool's code does not invalidate earlier results. Deleting a tool that a run used breaks the resume of that run, including the agents in the cache.
 
-The ready example `examples/tools/arxiv_search.js` searches arXiv for papers and needs no API key. To use it, copy the file into `.maestro/tools/`.
+The ready example `examples/tools/arxiv_search.js` searches arXiv for papers and needs no API key. To use it, copy the file into `.megaswarm/tools/`.
 
 Determinism: in a script `Date.now()`, `Math.random()` and `new Date()` without arguments throw, because the resume cache key is derived from `sha256(prompt + opts)` and from which call with that content it is. Pass a timestamp in `args` (`new Date(args.ts)` works).
 
 ## Connecting to your own harness
 
-`maestroToolDefinition()` produces the Anthropic tool definition to give to the main agent (`name: "Workflow"`, `strict: true`). The description text carries the opt-in policy: when to use it and when not to use it. `handleWorkflowToolCall()` validates the call, starts the run in the background and returns at once. The result arrives through `onComplete`.
+`megaswarmToolDefinition()` produces the Anthropic tool definition to give to the main agent (`name: "Workflow"`, `strict: true`). The description text carries the opt-in policy: when to use it and when not to use it. `handleWorkflowToolCall()` validates the call, starts the run in the background and returns at once. The result arrives through `onComplete`.
 
 ```ts
 import Anthropic from '@anthropic-ai/sdk';
-import { handleWorkflowToolCall, maestroToolDefinition, toToolResultBlock } from 'maestro-workflows';
+import { handleWorkflowToolCall, megaswarmToolDefinition, toToolResultBlock } from 'megaswarm';
 
 const client = new Anthropic();
-const tools = [maestroToolDefinition(), /* your own tools */];
+const tools = [megaswarmToolDefinition(), /* your own tools */];
 
 // When the model calls the Workflow tool:
 const res = await handleWorkflowToolCall(toolUse.input, {
@@ -289,14 +303,14 @@ const res = await handleWorkflowToolCall(toolUse.input, {
 messages.push({ role: 'user', content: [toToolResultBlock(toolUse.id, res)] });
 ```
 
-The input takes exactly one of the `script`, `scriptPath` and `name` fields. `name` resolves to the file `.maestro/workflows/<name>.js`. With `resumeFromRunId` the edited script continues from the cache. Without a script, the `script.js` and `args.json` in the run directory are reused. A strict schema cannot express an arbitrary JSON value, so `args` is sent as a JSON string. An invalid input, a missing or impure `meta`, a syntax error and a resume of a run that does not exist (or that has no `script.js`) do not throw. They return `{ is_error: true, content }` at once.
+The input takes exactly one of the `script`, `scriptPath` and `name` fields. `name` resolves to the file `.megaswarm/workflows/<name>.js`. With `resumeFromRunId` the edited script continues from the cache. Without a script, the `script.js` and `args.json` in the run directory are reused. A strict schema cannot express an arbitrary JSON value, so `args` is sent as a JSON string. An invalid input, a missing or impure `meta`, a syntax error and a resume of a run that does not exist (or that has no `script.js`) do not throw. They return `{ is_error: true, content }` at once.
 
-The optional `cwd` field moves the run to another directory. It can be an absolute path or a path relative to the server's directory. The agents work in that directory, writers branch from the git repository of that directory, and the run is written under `<cwd>/.maestro`. `scriptPath` is resolved against this directory too. So one server (for example a Claude Code session opened in `scratchpad`) can work on another repository. It is safer to give a worktree of that repository than a main checkout that someone else is using. When you resume, pass the same `cwd`, or the run is not found. `null` or an empty string means the server's directory. A `cwd` that does not exist or is not a directory returns `is_error` at once.
+The optional `cwd` field moves the run to another directory. It can be an absolute path or a path relative to the server's directory. The agents work in that directory, writers branch from the git repository of that directory, and the run is written under `<cwd>/.megaswarm`. `scriptPath` is resolved against this directory too. So one server (for example a Claude Code session opened in `scratchpad`) can work on another repository. It is safer to give a worktree of that repository than a main checkout that someone else is using. When you resume, pass the same `cwd`, or the run is not found. `null` or an empty string means the server's directory. A `cwd` that does not exist or is not a directory returns `is_error` at once.
 
 Runs started with the tool are controlled by runId (spec "Seviye 1", the user rows of the null/throw table):
 
 ```ts
-import { liveWorkflowAgents, sendWorkflowAgentMessage, skipWorkflowAgent, stopWorkflowRun } from 'maestro-workflows';
+import { liveWorkflowAgents, sendWorkflowAgentMessage, skipWorkflowAgent, stopWorkflowRun } from 'megaswarm';
 
 liveWorkflowAgents(runId);       // live state, activity, usage, canMessage and delivery receipts
 sendWorkflowAgentMessage(runId, id, 'Focus on cancellation.'); // queued receipt, or null if unavailable
@@ -319,62 +333,62 @@ The same Workflow tool is served as an MCP server over stdio, and `tools/list` r
 
 Live agents report queued/running state, elapsed time, last public activity, turns, tokens and messaging support. Waiting result calls include concise activity, usage and delivery progress. Anthropic receives messages before the next safe model request, without interrupting or repeating tools; Codex app-server uses `turn/steer`. Queued agents, custom runners without a message hook, and legacy Codex exec report `canMessage: false`. Messages are limited to 16,000 characters and 32 per agent, and are recorded in the journal and event log. Do not send credentials. A successful steered result is reused on resume with an explicit log; edit the workflow prompt when changing a durable instruction.
 
-To use it in your own project, add the server to Claude Code. The package is published on npm as `maestro-workflows`. `npx maestro` downloads the unrelated `maestro` package on npm; do not use it. To run from this repository, make the end of the command `node "$PWD/bin/maestro" mcp` (after `npm run build`).
+Add the server to Claude Code with the command below. To use a local build, run `npm run build` and replace `megaswarm mcp` with `node "$PWD/bin/megaswarm" mcp`.
 
 ```bash
-claude mcp add --scope user maestro -- npx -y maestro-workflows mcp
+claude mcp add --scope user megaswarm -- megaswarm mcp
 ```
 
 The server carries the script-writing guide too: the model reads it with the `WorkflowGuide` tool before its first script. You can also add the same guide as a skill that is visible in every project (optional):
 
 ```bash
-mkdir -p ~/.claude/skills/maestro-workflow-authoring && cp skill/SKILL.md ~/.claude/skills/maestro-workflow-authoring/SKILL.md
+mkdir -p ~/.claude/skills/megaswarm-workflow-authoring && cp skill/SKILL.md ~/.claude/skills/megaswarm-workflow-authoring/SKILL.md
 ```
 
 With the default runner the server uses the `ANTHROPIC_API_KEY` in Claude Code's environment. The agents' cost is billed to the account of this key. `mcp --runner codex` uses the Codex CLI session. `mcp --runner gemini` uses `GEMINI_API_KEY` (or `GOOGLE_API_KEY`). `mcp --runner auto` needs the keys of the providers the scripts' models route to. `mcp --runner gateway --model <provider/model>` uses `AI_GATEWAY_API_KEY` and bills through Vercel AI Gateway. `mcp --runner openai --model <model>` uses `OPENAI_API_KEY` and bills your OpenAI account.
 
-The `maestro mcp` server takes the `--cwd`, `--state-dir`, `--tools-dir`, `--budget`, `--concurrency`, `--model`, `--runner` and `--dry-run` options. `--budget` is one pool for the whole session: every run the server starts spends from the same `Budget` instance. stdout is the MCP channel and diagnostics go to stderr. When the client closes the connection (stdin ends) or the client process is gone, the server shuts down, runs in progress are stopped (their journals stay for resume) and the command exits with 0.
+The `megaswarm mcp` server takes the `--cwd`, `--state-dir`, `--tools-dir`, `--budget`, `--concurrency`, `--model`, `--runner` and `--dry-run` options. `--budget` is one pool for the whole session: every run the server starts spends from the same `Budget` instance. stdout is the MCP channel and diagnostics go to stderr. When the client closes the connection (stdin ends) or the client process is gone, the server shuts down, runs in progress are stopped (their journals stay for resume) and the command exits with 0.
 
 ## CLI
 
 ```text
-maestro run <script.js> [--args <json>] [--args-file f] [--resume <runId>] [--budget 500k]
+megaswarm run <script.js> [--args <json>] [--args-file f] [--resume <runId>] [--budget 500k]
                         [--dry-run] [--cwd d] [--state-dir d] [--tools-dir d] [--concurrency n] [--model m]
                         [--runner <anthropic|codex|gemini|gateway|openai|auto>]
                         [--structured-mode <two-stage|submit-tool|single-stage>]
-maestro discuss "<topic>" [--models a,b,c] [--runner auto|gateway] [--json] [--dry-run] [--viz] [--budget 500k]
-maestro replay <runId> [--from <node>] [script.js] [options]
-maestro runs [--cwd d] [--state-dir d] [--limit n]          (alias: ls)
-maestro gc [--delete] [--force] [--cwd d]
-maestro show <runId> [label-or-live-id] [--cwd d] [--state-dir d]
-maestro viz <runId> [--cwd d] [--state-dir d] [--port n] [--no-open] [--out f.html] [--widget]
-maestro mcp [--cwd d] [--state-dir d] [--tools-dir d] [--budget 500k] [--concurrency n] [--model m]
+megaswarm discuss "<topic>" [--models a,b,c] [--runner auto|gateway] [--json] [--dry-run] [--viz] [--budget 500k]
+megaswarm replay <runId> [--from <node>] [script.js] [options]
+megaswarm runs [--cwd d] [--state-dir d] [--limit n]          (alias: ls)
+megaswarm gc [--delete] [--force] [--cwd d]
+megaswarm show <runId> [label-or-live-id] [--cwd d] [--state-dir d]
+megaswarm viz <runId> [--cwd d] [--state-dir d] [--port n] [--no-open] [--out f.html] [--widget]
+megaswarm mcp [--cwd d] [--state-dir d] [--tools-dir d] [--budget 500k] [--concurrency n] [--model m]
             [--runner <anthropic|codex|gemini|gateway|openai|auto>]
             [--structured-mode <two-stage|submit-tool|single-stage>] [--dry-run]
 ```
 
-`maestro run` writes the result to stdout as JSON, and progress goes to stderr. Ctrl-C stops the run and shows the resume command. `maestro runs` (`ls`) lists the stored runs from newest to oldest with status, duration, agent count and a token/cache summary. `maestro mcp` exits with 0 when stdin ends. There, `--budget` is not per run; it is one pool shared for the whole session.
+`megaswarm run` writes the result to stdout as JSON, and progress goes to stderr. Ctrl-C stops the run and shows the resume command. `megaswarm runs` (`ls`) lists the stored runs from newest to oldest with status, duration, agent count and a token/cache summary. `megaswarm mcp` exits with 0 when stdin ends. There, `--budget` is not per run; it is one pool shared for the whole session.
 
-The terminal progress tree displays live activity and tokens. `maestro show <runId> [label or live agent id]` reads the latest recorded activity; it can be stale after a process dies. Completed labeled rows include the message audit. Send live messages through the owning MCP server or library handle.
+The terminal progress tree displays live activity and tokens. `megaswarm show <runId> [label or live agent id]` reads the latest recorded activity; it can be stale after a process dies. Completed labeled rows include the message audit. Send live messages through the owning MCP server or library handle.
 
-`maestro gc` lists dirty worktrees and `wf/*` branches. The branches that count as merged are those that are an ancestor of HEAD or whose commits have all been cherry-picked. `--delete` deletes the worktrees that stayed clean and the merged branches. Dirty worktrees (uncommitted work) and unmerged branches are deleted only with `--delete --force`.
+`megaswarm gc` lists dirty worktrees and `wf/*` branches. The branches that count as merged are those that are an ancestor of HEAD or whose commits have all been cherry-picked. `--delete` deletes the worktrees that stayed clean and the merged branches. Dirty worktrees (uncommitted work) and unmerged branches are deleted only with `--delete --force`.
 
 ## The run directory and resume
 
-The directory `.maestro/runs/<runId>/` holds `script.js`, `args.json`, `run.json`, `calls.json`, `journal.jsonl`, `outcome.json` and `blobs/`. The journal keeps one line per executed `agent()` call (`key = sha256(prompt + "\n" + canonicalJSON(opts \ {label, phase})) + ":" + n`). The run's default model and runner are recorded in `run.json` and excluded from the key. If you change them on resume, Maestro logs a warning.
+The directory `.megaswarm/runs/<runId>/` holds `script.js`, `args.json`, `run.json`, `calls.json`, `journal.jsonl`, `outcome.json` and `blobs/`. The journal keeps one line per executed `agent()` call (`key = sha256(prompt + "\n" + canonicalJSON(opts \ {label, phase})) + ":" + n`). The run's default model and runner are recorded in `run.json` and excluded from the key. If you change them on resume, Megaswarm logs a warning.
 
-Resume and replay reuse successful calls only within the same mode (dry or live). A board participant's key also includes the attempt ID, so it always runs again. For a writer, Maestro also checks that the branch still points to the recorded commit. A missing branch, changed tip or missing commit ID makes the writer run again. Failed (`null`) and `skipped` calls also run again. This lets you raise the budget and resume a run that ran out of tokens.
+Resume and replay reuse successful calls only within the same mode (dry or live). A board participant's key also includes the attempt ID, so it always runs again. For a writer, Megaswarm also checks that the branch still points to the recorded commit. A missing branch, changed tip or missing commit ID makes the writer run again. Failed (`null`) and `skipped` calls also run again. This lets you raise the budget and resume a run that ran out of tokens.
 
-Results larger than 64 KB are written to the file `blobs/<key>.json` (on Windows `-` replaces `:` in the file name; reading accepts both namings). `outcome.json` keeps the final result or the error when the run ends. Every live line also carries a `trace`: the agent's tool calls and the first 2,000 characters of its final text. `maestro show <runId>` lists the agents and the run's `outcome` summary, and `maestro show <runId> <label>` prints the trace of one agent in readable form.
+Results larger than 64 KB are written to the file `blobs/<key>.json` (on Windows `-` replaces `:` in the file name; reading accepts both namings). `outcome.json` keeps the final result or the error when the run ends. Every live line also carries a `trace`: the agent's tool calls and the first 2,000 characters of its final text. `megaswarm show <runId>` lists the agents and the run's `outcome` summary, and `megaswarm show <runId> <label>` prints the trace of one agent in readable form.
 
-Each start or resume assigns a new `attemptId` in `run.json`. Once all agents settle, `calls.json` records their invocation order, including cache hits. For example, `maestro replay <runId> --from '#1'` forks the run and re-executes the second call and all later calls. If the record is missing or stale, wait for the current attempt to finish or resume the source run to rebuild it.
+Each start or resume assigns a new `attemptId` in `run.json`. Once all agents settle, `calls.json` records their invocation order, including cache hits. For example, `megaswarm replay <runId> --from '#1'` forks the run and re-executes the second call and all later calls. If the record is missing or stale, wait for the current attempt to finish or resume the source run to rebuild it.
 
-The run directory also has `events.jsonl`. Every event carries a wall-clock time. The file includes each agent's prompt (the first 4,000 characters), model, effort and tools. Each attempt starts with a `run_start` line. For older runs without a saved `dryRun` flag, Maestro also checks the attempt history to detect mixed modes. If event logging fails, Maestro logs a warning and continues. See [Runs, resume and budget](docs/maestro/runs.md) for details and writer branch recovery.
+The run directory also has `events.jsonl`. Every event carries a wall-clock time. The file includes each agent's prompt (the first 4,000 characters), model, effort and tools. Each attempt starts with a `run_start` line. For older runs without a saved `dryRun` flag, Megaswarm also checks the attempt history to detect mixed modes. If event logging fails, Megaswarm logs a warning and continues. See [Runs, resume and budget](docs/megaswarm/runs.md) for details and writer branch recovery.
 
-## Watching a run: `maestro viz`
+## Watching a run: `megaswarm viz`
 
 ```bash
-npx -y maestro-workflows viz <runId> --cwd <repo>
+megaswarm viz <runId> --cwd <repo>
 ```
 
 The command opens the run's timeline in the browser:
@@ -385,7 +399,7 @@ The command opens the run's timeline in the browser:
 
 The header shows agent counts, duration, tokens, cache ratio and budget. For a resumed run you can switch between attempts.
 
-The page reads the files once a second. So it also follows live a run that goes on in another process: this can be the MCP server of a Claude Code session or a `maestro run` in another terminal. The server binds to `127.0.0.1` only and stops with Ctrl-C.
+The page reads the files once a second. So it also follows live a run that goes on in another process: this can be the MCP server of a Claude Code session or a `megaswarm run` in another terminal. The server binds to `127.0.0.1` only and stops with Ctrl-C.
 
 - `--out report.html` writes one HTML file without starting a server: all events and agent details are embedded, it opens offline and it can be shared.
 - `--port` selects a fixed port, `--no-open` does not open the browser.
@@ -424,7 +438,7 @@ npm run smoke
 
 ## Cost and effort
 
-`review-changes` with the real API, `MAESTRO_MODEL=claude-sonnet-5-5`, `MAESTRO_BUDGET=250000`. "Buggy setup": a temporary worktree opened for `2a877f1a^1` in the lula repository, `diffRef: "2a877f1a 2a877f1a^1"`. This diff contains a known count-upsert race in `lib/moderation/image-moderation-queue.ts` and a missing `next_attempt_at <= now()` check in `claim_image_moderation`. Total input = uncached input + cache writes + cache reads. Dollars are computed at Sonnet 5.5 prices: input $2/M, cache writes $2.50/M (5 minutes), cache reads $0.10/M, output $10/M.
+`review-changes` with the real API, `MEGASWARM_MODEL=claude-sonnet-5-5`, `MEGASWARM_BUDGET=250000`. "Buggy setup": a temporary worktree opened for `2a877f1a^1` in the lula repository, `diffRef: "2a877f1a 2a877f1a^1"`. This diff contains a known count-upsert race in `lib/moderation/image-moderation-queue.ts` and a missing `next_attempt_at <= now()` check in `claim_image_moderation`. Total input = uncached input + cache writes + cache reads. Dollars are computed at Sonnet 5.5 prices: input $2/M, cache writes $2.50/M (5 minutes), cache reads $0.10/M, output $10/M.
 
 | Run | Skeptic effort | Total input | Read from cache | Output | Dollars | Findings → skeptics → passed → synthesis |
 |---|---|---:|---:|---:|---:|---|
@@ -484,8 +498,8 @@ The items that did not pass from the spec into the code one to one, and the reas
 - **The semaphore slot is held for the agent's whole live run (3.4).** The slot is held not only during the HTTP request but for the whole of `runner.run`, including tool executions. Worktree setup, journal writes, script code, `parallel`/`pipeline` waits and `workflow()` hold no slot. This keeps the meaning "at most N live agents at once".
 - **The example scripts are split in two, a launcher + a script ("Seviye 4").** The spec script (`export const meta` + a top-level `return`) is neither a valid ES module nor a CommonJS script. So the file `node examples/<name>.js` is a launcher that runs the script `examples/workflows/<name>.js` with `run()`.
 - **The `fanout-writers` example does not call the coordinator if no branch arrives ("Seviye 4").** The spec snippet would call the coordinator with an empty list. That call finds nothing to commit and returns null with "no handoff".
-- **The `workflow gc` command has the name `maestro gc` (3.6).** Also, the "merged" detection looks at patch equivalence with `git cherry` next to the ancestor relation, because the coordinator pattern uses cherry-pick and `git branch --merged` shows cherry-picked branches as unmerged.
-- **There is no `/workflows` panel (3.7).** There is a terminal progress tree (`src/progress.ts`) and an event stream (`handle.events`). The panel is the host's interface. However, there is a view of a run in the browser (`maestro viz`), because the user asked for it. The Non-goals say "no per-agent UI". The view is read-only and does not manage the run.
+- **The `workflow gc` command has the name `megaswarm gc` (3.6).** Also, the "merged" detection looks at patch equivalence with `git cherry` next to the ancestor relation, because the coordinator pattern uses cherry-pick and `git branch --merged` shows cherry-picked branches as unmerged.
+- **There is no `/workflows` panel (3.7).** There is a terminal progress tree (`src/progress.ts`) and an event stream (`handle.events`). The panel is the host's interface. However, there is a view of a run in the browser (`megaswarm viz`), because the user asked for it. The Non-goals say "no per-agent UI". The view is read-only and does not manage the run.
 - **The Policy component is not a separate module ("Seviye 2").** The opt-in rule lives as text in the Workflow tool description (`WORKFLOW_TOOL_DESCRIPTION`) and in the skill. The numeric limits are in code (`meta.maxAgents`, the global cap, the budget).
 - **In a nested workflow the child's `meta.maxAgents` value is not applied (3.4).** The counter is shared, so the cap of the parent run applies. The child's value is written to the log.
 - **The determinism override does not resist an attacker (3.3).** `Object.getPrototypeOf(Date)` still reaches the original `Date`. As the spec also says, `vm` is not a security boundary. However, `Intl.DateTimeFormat#format` without arguments, which reads the clock, is overridden too.
@@ -493,7 +507,7 @@ The items that did not pass from the spec into the code one to one, and the reas
 - **A root `{ type: 'object' }` schema is accepted without `properties` ("Seviye 1").** The table counts only a root that is not an object and the `required ⊄ properties` case as a throw. An empty object satisfies this schema.
 - **In Stage 2 a `max_tokens` stop is retried with a larger `max_tokens`, not with "continue" (3.2).** A continuation turn would produce a new document, not the rest of the cut JSON document. In the tool loop the rule is applied one to one.
 - **In the Codex runner a writer does not commit (3.6).** The Codex sandbox keeps `.git` read-only. After a successful isolated agent the runner makes the commit, and the agent gets one instruction ("do not commit"). The schema answer is also one attempt; there is no second parse attempt.
-- **Additions that are not in the spec (scope addition).** The `cwd` input of the Workflow tool, the `wait` mode of `WorkflowResult`, custom tools defined outside the script (`.maestro/tools`, `--tools-dir`), `events.jsonl`, `run.json`, `calls.json` and `outcome.json` in the run directory, `maestro show`, `maestro runs` and `maestro viz`.
+- **Additions that are not in the spec (scope addition).** The `cwd` input of the Workflow tool, the `wait` mode of `WorkflowResult`, custom tools defined outside the script (`.megaswarm/tools`, `--tools-dir`), `events.jsonl`, `run.json`, `calls.json` and `outcome.json` in the run directory, `megaswarm show`, `megaswarm runs` and `megaswarm viz`.
 - **There is no Agent SDK binding ("Açık sorular", item 2).** The spec leaves this to v2. The single-stage / cache-preserving schema output of "Açık sorular", item 1, is supported in `AnthropicRunner` as the optional `structuredMode: 'submit-tool' | 'single-stage'` (`--structured-mode`). The default `two-stage` keeps backward compatibility.
 
 ## License

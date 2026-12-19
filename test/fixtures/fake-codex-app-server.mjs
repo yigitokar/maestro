@@ -64,9 +64,9 @@ async function customTools() {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] !== '-c') continue;
     const value = argv[i + 1] ?? '';
-    if (value.startsWith('mcp_servers.maestro_tools.command='))
+    if (value.startsWith('mcp_servers.megaswarm_tools.command='))
       command = JSON.parse(value.split('=').slice(1).join('='));
-    if (value.startsWith('mcp_servers.maestro_tools.args='))
+    if (value.startsWith('mcp_servers.megaswarm_tools.args='))
       args = JSON.parse(value.split('=').slice(1).join('='));
   }
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');

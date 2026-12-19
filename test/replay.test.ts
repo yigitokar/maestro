@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const d = await mkdtemp(path.join(os.tmpdir(), 'maestro-replay-'));
+  const d = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-replay-'));
   dirs.push(d);
   return d;
 }
@@ -210,7 +210,7 @@ return { len: big.text.length, end };`;
     expect(existsSync(bad.runDir)).toBe(false);
   });
 
-  it('supports CLI `maestro replay <runId> --from <node> [script.js]`', async () => {
+  it('supports CLI `megaswarm replay <runId> --from <node> [script.js]`', async () => {
     const cwd = await tmp();
     await writeFile(path.join(cwd, 'wf.js'), THREE_PHASE_SCRIPT);
 
@@ -227,7 +227,7 @@ return { len: big.text.length, end };`;
 
     const r1 = await runCli(['run', 'wf.js', '--dry-run']);
     expect(r1.code, r1.stderr).toBe(0);
-    const sourceRunId = r1.stderr.match(/maestro: run (\S+)/)![1]!;
+    const sourceRunId = r1.stderr.match(/megaswarm: run (\S+)/)![1]!;
 
     const editedPath = path.join(cwd, 'wf-v2.js');
     await writeFile(editedPath, THREE_PHASE_SCRIPT.replace('summarize: ', 'refined: '));

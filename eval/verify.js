@@ -31,7 +31,7 @@ const labelsPath = flag('--labels') ?? 'eval/data/labels.json';
 const labelsOut = dryRun ? 'eval/data/labels.dry.json' : labelsPath;
 const data = JSON.parse(readFileSync(flag('--candidates') ?? 'eval/data/candidates.json', 'utf8'));
 const out = flag('--out') ?? (dryRun ? 'eval/data/verify.dry.json' : 'eval/data/verify.json');
-const model = flag('--model') ?? process.env.MAESTRO_MODEL ?? MODEL;
+const model = flag('--model') ?? process.env.MEGASWARM_MODEL ?? process.env.MAESTRO_MODEL ?? MODEL;
 const effort = flag('--effort') ?? 'high';
 
 const mined = new Map(data.bug.map((c) => [c.id, c]));
@@ -93,9 +93,9 @@ const dryRules = [
 
 const tmp = (p) => mkdtempSync(path.join(os.tmpdir(), p));
 const cwd = dryRun
-  ? tmp('maestro-verify-')
+  ? tmp('megaswarm-verify-')
   : materialize(data.repo, data.tip, path.resolve('eval/data/repos', `${path.basename(data.repo)}-tip`));
-const stateDir = dryRun ? tmp('maestro-verify-state-') : path.resolve('eval/data/state');
+const stateDir = dryRun ? tmp('megaswarm-verify-state-') : path.resolve('eval/data/state');
 const budget = parseBudgetDirective(flag('--budget') ?? '400k');
 if (budget === null) {
   console.error(`verify: invalid --budget "${flag('--budget')}" (e.g. 500k, 1.5m, 20000)`);

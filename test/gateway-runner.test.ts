@@ -10,7 +10,7 @@ import { mockGateway, textReply, toolReply } from './gateway-helpers.js';
 
 let cwd: string;
 beforeEach(async () => {
-  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-gateway-')));
+  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-gateway-')));
   vi.stubEnv('AI_GATEWAY_API_KEY', 'gateway-env-key');
   vi.stubEnv('ANTHROPIC_API_KEY', 'unrelated-anthropic-key');
   vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'unrelated-anthropic-token');

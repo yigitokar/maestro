@@ -32,7 +32,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
 });
 async function tmp(): Promise<string> {
-  const d = await mkdtemp(path.join(os.tmpdir(), 'maestro-rb-test-'));
+  const d = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-rb-test-'));
   dirs.push(d);
   return d;
 }
@@ -88,7 +88,7 @@ describe('findings for the judge', () => {
   it('maps file, line and message, normalizes paths and drops rows the judge would refuse', () => {
     const { input, dropped } = toJudgingInput(
       task(5),
-      'maestro-B',
+      'megaswarm-B',
       [
         { file: './src/a.ts', line: 12, claim: 'Off by one.', failure: 'Empty list.' },
         { file: 'src\\win\\b.ts', line: 3, claim: 'Null deref.', failure: '' },
@@ -101,16 +101,16 @@ describe('findings for the judge', () => {
     expect(dropped).toBe(3);
     expect(input).toEqual({
       pr: { repo: 'https://github.com/o/r5', pr_number: 5, base: sha('a'), head: task(5).head },
-      agent: 'maestro-B',
+      agent: 'megaswarm-B',
       findings: [
         {
-          producer: 'maestro-B',
+          producer: 'megaswarm-B',
           file: 'src/a.ts',
           start_line: 12,
           end_line: 12,
           message: 'Off by one. Empty list.',
         },
-        { producer: 'maestro-B', file: 'src/win/b.ts', start_line: 3, end_line: 3, message: 'Null deref.' },
+        { producer: 'megaswarm-B', file: 'src/win/b.ts', start_line: 3, end_line: 3, message: 'Null deref.' },
       ],
       usage: { prompt_tokens: 10, completion_tokens: 2, cached_tokens: 4, cost_usd: 0.5 },
     });

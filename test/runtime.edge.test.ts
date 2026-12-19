@@ -298,17 +298,17 @@ describe('compile before run, re-parse, line mapping', () => {
   });
 
   it('parsing the same source twice (resume) is identical; a hashbang keeps the body length', () => {
-    const src = `#!/usr/bin/env maestro\n${META}return 1`;
+    const src = `#!/usr/bin/env megaswarm\n${META}return 1`;
     const a = parseScript(src);
     const b = parseScript(src);
     expect(a.body).toBe(b.body);
     expect(a.meta).toEqual(b.meta);
     expect(a.body.length).toBe(src.length);
-    expect(a.body.split('\n')[0]).toBe(' '.repeat('#!/usr/bin/env maestro'.length));
+    expect(a.body.split('\n')[0]).toBe(' '.repeat('#!/usr/bin/env megaswarm'.length));
   });
 
   it('stack lines match the original file with a hashbang and with CRLF line endings', async () => {
-    const lf = `#!/usr/bin/env maestro\n${META}const x = 1;\nthrow new Error('boom');`;
+    const lf = `#!/usr/bin/env megaswarm\n${META}const x = 1;\nthrow new Error('boom');`;
     const e1 = await failure(run(lf));
     expect(String(e1.stack)).toMatch(/test\.workflow\.js:4:7/);
     const crlf = lf.replace(/\n/g, '\r\n');

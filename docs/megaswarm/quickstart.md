@@ -1,20 +1,18 @@
 ---
 title: "Quickstart"
-description: "The shortest path: connect Maestro to Claude Code, then ask for a workflow in plain words."
+description: "The shortest path: connect Megaswarm to Claude Code, then ask for a workflow in plain words."
 icon: "bolt"
 ---
 
-You do not need to write any code. You connect Maestro to Claude Code once. After that you ask Claude for a workflow, and Claude writes it and runs it.
-
-It takes about two minutes.
+Ask Claude Code to review a pull request or look for missing tests. Claude writes a workflow script and hands it to Megaswarm to run.
 
 ## Before you start
 
 You need three things:
 
 - [Claude Code](https://claude.com/claude-code), installed and working.
-- [Node.js](https://nodejs.org) version 22.18 or newer. Check with `node --version`.
-- An Anthropic API key. The agents Maestro starts are paid for with this key.
+- The [Megaswarm CLI](/megaswarm/getting-started#install) on your PATH. Check with `megaswarm --help`.
+- An Anthropic API key. The agents Megaswarm starts are paid for with this key.
 
 No API key, but a ChatGPT plan with the Codex CLI? That works too. See [No API key? Use Codex](#no-api-key-use-codex).
 
@@ -23,17 +21,15 @@ No API key, but a ChatGPT plan with the Codex CLI? That works too. See [No API k
 Run this in a terminal. Put your own key in place of `sk-ant-...`.
 
 ```bash
-claude mcp add --scope user maestro -e ANTHROPIC_API_KEY=sk-ant-... -- npx -y maestro-workflows mcp
+claude mcp add --scope user megaswarm -e ANTHROPIC_API_KEY=sk-ant-... -- megaswarm mcp
 ```
-
-There is nothing to download first: `npx` fetches Maestro from npm the first time it runs.
 
 The server also carries a short guide to writing workflows. Claude reads it by itself before it writes its first one, so there is nothing more to install.
 
 Optional: Claude Code can also keep the guide as a skill, which it then sees in every project without asking the server.
 
 ```bash
-mkdir -p ~/.claude/skills/maestro-workflow-authoring && curl -fsSL https://raw.githubusercontent.com/yigitokar/maestro/main/skill/SKILL.md -o ~/.claude/skills/maestro-workflow-authoring/SKILL.md
+mkdir -p ~/.claude/skills/megaswarm-workflow-authoring && curl -fsSL https://raw.githubusercontent.com/yigitokar/maestro/main/skill/SKILL.md -o ~/.claude/skills/megaswarm-workflow-authoring/SKILL.md
 ```
 
 ## Step 2: Ask
@@ -43,7 +39,7 @@ Close Claude Code and open it again, in the project you want to work on. Then as
 Things you can type:
 
 ```text
-Use a Maestro workflow to review the changes on this branch. Have other agents double-check every finding.
+Use a Megaswarm workflow to review the changes on this branch. Have other agents double-check every finding.
 ```
 
 ```text
@@ -65,7 +61,7 @@ That is all. Claude writes the script, starts it, and tells you the result when 
 To watch the agents work, run this in your project's folder, with the run id Claude gave you:
 
 ```bash
-npx -y maestro-workflows viz <runId>
+megaswarm viz <runId>
 ```
 
 A page opens in your browser with one bar per agent.
@@ -74,24 +70,24 @@ A page opens in your browser with one bar per agent.
 
 - **It costs money.** Every agent uses tokens from your API key. A review of a small change costs from a few tens of cents to a few dollars; a sweep over hundreds of files can cost much more. Tell Claude a limit, as in the third example above.
 - **Agents only read by default.** They cannot change your files unless the workflow asks for agents that write, and those work on separate git branches, not in your checkout.
-- **Maestro keeps its notes in a `.maestro/` folder** inside your project. Add `.maestro/` to that project's `.gitignore`.
+- **Megaswarm keeps its notes in a `.megaswarm/` folder** inside your project. Add `.megaswarm/` to that project's `.gitignore`.
 
 ## If nothing happens
 
-- Type `/mcp` in Claude Code. `maestro` should be in the list and connected. If it is not, repeat Step 1 and restart Claude Code.
-- Claude answered by itself and started no agents? Ask again and say "use a Maestro workflow".
-- A run failed at once with a message about a missing API key or authentication? The key in Step 1 was missing or wrong. Run `claude mcp remove maestro`, then repeat Step 1.
+- Type `/mcp` in Claude Code. `megaswarm` should be in the list and connected. If it is not, repeat Step 1 and restart Claude Code.
+- Claude answered by itself and started no agents? Ask again and say "use a Megaswarm workflow".
+- A run failed at once with a message about a missing API key or authentication? The key in Step 1 was missing or wrong. Run `claude mcp remove megaswarm`, then repeat Step 1.
 
 ## No API key? Use Codex
 
 If you have the [Codex CLI](https://github.com/openai/codex) installed and signed in, the agents can run on your ChatGPT plan. Use this command in Step 1 in place of the one above:
 
 ```bash
-claude mcp add --scope user maestro -- npx -y maestro-workflows mcp --runner codex
+claude mcp add --scope user megaswarm -- megaswarm mcp --runner codex
 ```
 
 ## Next
 
-- [Getting started](/maestro/getting-started): write and run a workflow yourself, without Claude Code.
-- [Claude Code](/maestro/claude-code): everything the connection can do.
-- [Runs, resume and budget](/maestro/runs): limits, costs and looking at past runs.
+- [Getting started](/megaswarm/getting-started): write and run a workflow yourself, without Claude Code.
+- [Claude Code](/megaswarm/claude-code): everything the connection can do.
+- [Runs, resume and budget](/megaswarm/runs): limits, costs and looking at past runs.

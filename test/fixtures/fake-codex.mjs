@@ -49,8 +49,8 @@ if (scenario.mcpCalls) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] !== '-c') continue;
     const kv = argv[i + 1] ?? '';
-    const cmdPrefix = 'mcp_servers.maestro_tools.command=';
-    const argsPrefix = 'mcp_servers.maestro_tools.args=';
+    const cmdPrefix = 'mcp_servers.megaswarm_tools.command=';
+    const argsPrefix = 'mcp_servers.megaswarm_tools.args=';
     if (kv.startsWith(cmdPrefix)) mcpCommand = JSON.parse(kv.slice(cmdPrefix.length));
     else if (kv.startsWith(argsPrefix)) mcpArgs = JSON.parse(kv.slice(argsPrefix.length));
   }

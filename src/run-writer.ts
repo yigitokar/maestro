@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, rename, rmdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { MaestroError } from './types.js';
+import { MegaswarmError } from './types.js';
 
 function hasCode(error: unknown, ...codes: string[]): boolean {
   return codes.includes((error as NodeJS.ErrnoException).code ?? '');
@@ -48,9 +48,9 @@ export async function acquireRunWriter(
     }
     return await claim(runDir);
   } catch (error) {
-    if (error instanceof MaestroError) throw error;
+    if (error instanceof MegaswarmError) throw error;
     // Reserving the run directory is part of opening its journal (spec 3.1).
-    throw new MaestroError(`journal unwritable at ${runDir}: ${String(error)}`, 'journal_unwritable');
+    throw new MegaswarmError(`journal unwritable at ${runDir}: ${String(error)}`, 'journal_unwritable');
   }
 }
 
@@ -58,7 +58,7 @@ async function claim(runDir: string): Promise<() => Promise<void>> {
   const lock = join(runDir, '.writer');
   const marker = `${process.pid}-${randomUUID()}`;
   const candidate = await mkdtemp(join(runDir, '.writer-'));
-  const busy = new MaestroError(`run ${basename(runDir)} is already running`, 'run_busy');
+  const busy = new MegaswarmError(`run ${basename(runDir)} is already running`, 'run_busy');
   try {
     // Publish a nonempty directory atomically. A crash cannot leave a lock with no PID.
     await mkdir(join(candidate, marker));

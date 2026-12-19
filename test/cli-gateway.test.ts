@@ -23,7 +23,7 @@ const ENV = { AI_GATEWAY_API_KEY: 'cli-gateway-key' };
 let cwd: string;
 
 beforeEach(async () => {
-  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-cli-gateway-')));
+  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-cli-gateway-')));
   await writeFile(path.join(cwd, 'demo.js'), SCRIPT);
   vi.stubEnv('AI_GATEWAY_API_KEY', 'ambient-gateway-key');
   vi.stubEnv('ANTHROPIC_API_KEY', 'ambient-anthropic-key');
@@ -74,7 +74,7 @@ async function mcp(flags: string[], env: Record<string, string | undefined>, scr
     return {
       result: JSON.parse((completed.content as any)[0].text),
       stderr,
-      rows: await readEntries(path.join(cwd, '.maestro', 'runs', runId)),
+      rows: await readEntries(path.join(cwd, '.megaswarm', 'runs', runId)),
     };
   } finally {
     toServer.end();

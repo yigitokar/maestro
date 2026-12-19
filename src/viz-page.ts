@@ -1,6 +1,6 @@
-// The `maestro viz` page: one HTML document with inline CSS and JS and no external requests, so it
+// The `megaswarm viz` page: one HTML document with inline CSS and JS and no external requests, so it
 // works offline and as a single exported file. Live mode polls /api/poll and /api/entry on the
-// server that served it; static mode reads the snapshot embedded in window.__MAESTRO__.
+// server that served it; static mode reads the snapshot embedded in window.__MEGASWARM__.
 // The page script below is plain ES5-style JavaScript inside a TS template literal: it must not use
 // backticks or the dollar-brace sequence.
 
@@ -24,13 +24,13 @@ export function vizPage(boot: { mode: 'live' | 'static'; runId: string; [k: stri
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(boot.runId)} · maestro viz</title>
+<title>${escapeHtml(boot.runId)} · Megaswarm viz</title>
 <style>${CSS}${DISCUSSION_CSS}${BOARD_CSS}</style>
 </head>
 <body>
 <header class="top">
   <div class="title-row">
-    <span class="brand">maestro</span>
+    <span class="brand">Megaswarm</span>
     <h1 id="name">…</h1>
     <span id="status" class="pill"></span>
   </div>
@@ -87,7 +87,7 @@ export function vizPage(boot: { mode: 'live' | 'static'; runId: string; [k: stri
   </div>
   <div id="d-body" class="d-body"></div>
 </aside>
-<script>window.__MAESTRO__ = ${scriptJson(boot)};</script>
+<script>window.__MEGASWARM__ = ${scriptJson(boot)};</script>
 <script>${SCRIPT}</script>
 </body>
 </html>
@@ -123,7 +123,7 @@ button { font: inherit; color: inherit; }
 .title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .brand {
   font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em;
-  text-transform: uppercase; color: var(--muted); border: 1px solid var(--line);
+  color: var(--muted); border: 1px solid var(--line);
   padding: 4px 6px; border-radius: 4px;
 }
 h1 { font-size: 20px; font-weight: 650; margin: 0; letter-spacing: -0.01em; overflow-wrap: anywhere; }
@@ -291,7 +291,7 @@ const SCRIPT = `
 (function () {
   'use strict';
   ${FORMAT_JS}
-  var BOOT = window.__MAESTRO__ || {};
+  var BOOT = window.__MEGASWARM__ || {};
   var LIVE = BOOT.mode === 'live';
   var ROW_H = 26, BAR_H = 20, LANE_PAD = 4, GAP_PX = 2;
   var ZOOMS = [1, 2, 4, 8, 16];
@@ -524,7 +524,7 @@ const SCRIPT = `
     if (state.selected !== null && a && a.t0 !== state.selectedT0) closeDetail();
     if (state.selected !== null && a && a.agents[state.selected]) renderDetail(a.agents[state.selected], a);
     else if (state.selectedRow) renderDetail(state.selectedRow, null);
-    document.title = (a && a.start ? a.start.name : BOOT.runId) + ' · maestro viz';
+    document.title = (a && a.start ? a.start.name : BOOT.runId) + ' · Megaswarm viz';
   }
 
   function stat(label, value, sub) {
@@ -982,7 +982,7 @@ const SCRIPT = `
       })
       .catch(function () {
         if (!LIVE) return;
-        state.pollError = 'Cannot reach the server (has maestro viz exited?). Retrying…';
+        state.pollError = 'Cannot reach the server (has megaswarm viz exited?). Retrying…';
         // A render that throws (a malformed line) must not end the polling chain.
         try { render(); } catch (e) {}
       })
@@ -995,7 +995,7 @@ const SCRIPT = `
   }
 
   function followUntilClose() {
-    fetch('api/final', { headers: { 'x-maestro-token': BOOT.finalToken } })
+    fetch('api/final', { headers: { 'x-megaswarm-token': BOOT.finalToken } })
       .then(function (res) {
         if (!res.ok) throw new Error('Final snapshot unavailable');
         return res.json();

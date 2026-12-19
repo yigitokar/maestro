@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 
 async function fixture(dryRun: boolean) {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), 'maestro-mode-'));
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-mode-'));
   dirs.push(cwd);
   // A local stand-in for a provider. No network or credentials.
   let calls = 0;

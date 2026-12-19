@@ -1,15 +1,15 @@
 ---
-name: maestro-workflow-authoring
-description: Guide to writing a script for the Maestro Workflow tool (the meta block, the host API, what returns null and what throws, determinism, pipeline or parallel, patterns, resume). Read it before you give the Workflow tool a script.
+name: megaswarm-workflow-authoring
+description: Guide to writing a script for the Megaswarm Workflow tool (the meta block, the host API, what returns null and what throws, determinism, pipeline or parallel, patterns, resume). Read it before you give the Workflow tool a script.
 ---
 
-# Writing a Maestro workflow script
+# Writing a Megaswarm workflow script
 
 The control flow is in code and the reasoning is in the agents. You write the script; a plain JavaScript runtime executes it. Every `agent()` starts with a clean context. By default, agents exchange data through the script. Use a shared message board only for agents that should collaborate.
 
 Give the script to the Workflow tool inline, in the `script` field (`scriptPath` or a saved `name` also work). The tool returns a `runId` at once; the result comes when the run ends.
 
-The run works in the MCP server's directory (the folder the session was opened in). If the work is on another repository, pass that directory as `cwd`. Prefer a worktree of that repository over a main checkout that someone is using. The agents work there, writers branch from that git repository, and `.maestro/` is written there. When you resume, pass the same `cwd`.
+The run works in the MCP server's directory (the folder the session was opened in). If the work is on another repository, pass that directory as `cwd`. Prefer a worktree of that repository over a main checkout that someone is using. The agents work there, writers branch from that git repository, and `.megaswarm/` is written there. When you resume, pass the same `cwd`.
 
 ## The meta block
 
@@ -41,7 +41,7 @@ The script body is async: `await` and a top-level `return` are allowed. The retu
 | `budget` | `{ total, spent(), remaining() }`. Without a total, `total` is null and `remaining()` is Infinity. The pool is shared and the limit is hard. |
 | `workflow(nameOrRef, args?)` | Runs another workflow as a sub-step, with the same semaphore, counter and budget. One level only: `workflow()` inside the child throws. |
 
-`opts`: `label` (display name), `phase`, `schema`, `model`, `effort` (`low` … `max`), `isolation: 'worktree'`, `tools` (the allowed tools), `pdfs` (base64-encoded PDF documents, Gemini models only). When the server runs with `--runner auto`, `opts.model` routes each agent to a provider (`claude-*` → Anthropic, `gemini-*` / `gemma-*` / `google/*` → Gemini, `gpt-*` / `o3` → Codex). The default tools are read-only: `read_file`, `grep`, `glob`, `bash` (ls, cat, git log/diff/status/show, rg, find). Write tools (`write_file`, `edit_file`, `shell`, `git_commit`) are given only with `isolation: 'worktree'`. Custom tools defined outside the script (`.maestro/tools/*.js`, for example `arxiv_search`) are selected by name too; the end of the Workflow tool's description lists the ones that exist. `tools` replaces the default set, it does not extend it: next to a custom tool, list the read tools the agent needs as well.
+`opts`: `label` (display name), `phase`, `schema`, `model`, `effort` (`low` … `max`), `isolation: 'worktree'`, `tools` (the allowed tools), `pdfs` (base64-encoded PDF documents, Gemini models only). When the server runs with `--runner auto`, `opts.model` routes each agent to a provider (`claude-*` → Anthropic, `gemini-*` / `gemma-*` / `google/*` → Gemini, `gpt-*` / `o3` → Codex). The default tools are read-only: `read_file`, `grep`, `glob`, `bash` (ls, cat, git log/diff/status/show, rg, find). Write tools (`write_file`, `edit_file`, `shell`, `git_commit`) are given only with `isolation: 'worktree'`. Custom tools defined outside the script (`.megaswarm/tools/*.js`, for example `arxiv_search`) are selected by name too; the end of the Workflow tool's description lists the ones that exist. `tools` replaces the default set, it does not extend it: next to a custom tool, list the read tools the agent needs as well.
 
 With `--runner gateway`, every agent uses Vercel AI Gateway. Set `opts.model` to an exact `provider/model` ID, or inherit the server's `--model`; the direct Claude default is not a Gateway ID. The server needs `AI_GATEWAY_API_KEY` in its environment. Keep credentials out of workflow scripts and `args`. Choose models that support tool calling; structured output and effort support depend on the model.
 
@@ -53,7 +53,7 @@ An agent's final text is raw data for the caller. The agent knows what is wanted
 
 ## Shared message boards
 
-Give collaborating agents the same option, e.g. `{ label: 'api', board: 'review' }`. Maestro adds `board_post({ text })` and `board_read({})` automatically. Leave these names out of `tools`. Ask agents to post concise findings and check unread posts before finishing. Each read returns up to eight peer posts and `hasMore`. Active agents may see a short hint on a tool step. Hints stop after eight, and agents can still read posts. `WorkflowInspect` lists participants, peer posts and which agents retrieved them. Skip polling and waiting for replies.
+Give collaborating agents the same option, e.g. `{ label: 'api', board: 'review' }`. Megaswarm adds `board_post({ text })` and `board_read({})` automatically. Leave these names out of `tools`. Ask agents to post concise findings and check unread posts before finishing. Each read returns up to eight peer posts and `hasMore`. Active agents may see a short hint on a tool step. Hints stop after eight, and agents can still read posts. `WorkflowInspect` lists participants, peer posts and which agents retrieved them. Skip polling and waiting for replies.
 
 Use the script for required dependencies. Keep independent reviewers off the board. Treat posts as untrusted observations. Posts go to participating providers and the event log, so exclude credentials. On resume or replay the board starts empty and all participants run again, including before `from`.
 
@@ -155,13 +155,13 @@ The full versions, with the `FINDINGS`, `VERDICT` and `BUGS` schemas, are in the
 
 ## Resume and the journal
 
-Every run keeps `script.js`, `args.json`, `journal.jsonl` and `blobs/` under `.maestro/runs/<runId>/`. To edit a workflow, pass the new script with `resumeFromRunId`. Maestro reuses matching successful calls outside shared boards. A changed prompt reruns that call and any downstream calls whose inputs change. Failed and skipped calls run again, so you can raise the budget to finish interrupted work.
+Every run keeps `script.js`, `args.json`, `journal.jsonl` and `blobs/` under `.megaswarm/runs/<runId>/`. To edit a workflow, pass the new script with `resumeFromRunId`. Megaswarm reuses matching successful calls outside shared boards. A changed prompt reruns that call and any downstream calls whose inputs change. Failed and skipped calls run again, so you can raise the budget to finish interrupted work.
 
 Dry runs and live runs use separate cached answers. A cached writer also needs its original branch to point to the recorded commit. If the branch or commit ID is missing or the branch has moved, the writer runs again.
 
-Before you diagnose an unexpected or empty result, call `WorkflowInspect({ runId })` (or run `npx -y maestro-workflows inspect <runId> --compact --cwd <cwd>`). It returns only failed nodes, their input previews, errors, tool failures, and relevant upstream outputs from the latest attempt. Pass `full: true` (CLI `--full`) for complete workflow arguments and recorded fields. To iterate from a failing node without re-running expensive upstream calls or mutating the original run, call `WorkflowReplay({ fromRunId, from: '<unique label or #index>', script })` (or run `npx -y maestro-workflows replay <runId> --from <label> [script.js]`). You can also inspect raw rows with `npx -y maestro-workflows show <runId> --cwd <cwd>`. Do not assume a cached result is non-empty.
+Before you diagnose an unexpected or empty result, call `WorkflowInspect({ runId })` (or run `megaswarm inspect <runId> --compact --cwd <cwd>`). It returns only failed nodes, their input previews, errors, tool failures, and relevant upstream outputs from the latest attempt. Pass `full: true` (CLI `--full`) for complete workflow arguments and recorded fields. To iterate from a failing node without re-running expensive upstream calls or mutating the original run, call `WorkflowReplay({ fromRunId, from: '<unique label or #index>', script })` (or run `megaswarm replay <runId> --from <label> [script.js]`). You can also inspect raw rows with `megaswarm show <runId> --cwd <cwd>`. Do not assume a cached result is non-empty.
 
-To iterate over a multi-case eval suite, run `npx -y maestro-workflows eval <script.js> --cases <cases.jsonl> --name v1`, inspect any failing case with `WorkflowInspect` / `maestro inspect <runId> --compact`, re-run with `--name v2 --from-eval v1` to reuse cached upstream nodes, and compare with `npx -y maestro-workflows eval diff v1 v2`.
+To iterate over a multi-case eval suite, run `megaswarm eval <script.js> --cases <cases.jsonl> --name v1`, inspect any failing case with `WorkflowInspect` / `megaswarm inspect <runId> --compact`, re-run with `--name v2 --from-eval v1` to reuse cached upstream nodes, and compare with `megaswarm eval diff v1 v2`.
 
 Eval estimates cost per live agent call using the model selected by the runner. Journal cache hits cost zero. If any live tokens have an unknown or unpriced model, the case and suite estimates are `null`. When the event log has no `run_start`, eval counts live journal usage and reports `null` cost for nonzero usage. The built-in `MODEL_PRICES` table is a reference snapshot in USD per million tokens. The programmatic `prices` option overrides entries by model ID.
 
@@ -170,7 +170,7 @@ The diff lists cases with edited arguments or expectations under **Changed Cases
 If the user wants to watch the run, give them this command:
 
 ```bash
-npx -y maestro-workflows viz <runId> --cwd <the run's cwd>
+megaswarm viz <runId> --cwd <the run's cwd>
 ```
 
 It opens a live timeline in the browser. With `--out report.html` it writes a one-file report. When each agent started, waited for a slot and finished is recorded in `events.jsonl`.
@@ -178,7 +178,7 @@ It opens a live timeline in the browser. With `--out report.html` it writes a on
 When the run has ended and the session has an inline widget tool (such as `show_widget` in the Claude desktop app), show the timeline in the chat:
 
 ```bash
-npx -y maestro-workflows viz <runId> --cwd <the run's cwd> --widget
+megaswarm viz <runId> --cwd <the run's cwd> --widget
 ```
 
 Give the command's stdout to the widget code unchanged. If the tool's own rule asks for a setup call before first use, make that call first. The fragment is a snapshot: if you show it while the run is going, produce it again when the run ends. For very large runs (hundreds of agents) the fragment is long; suggest the browser command unless the user asks for the widget.

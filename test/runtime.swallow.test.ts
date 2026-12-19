@@ -11,7 +11,7 @@ import {
   runScript,
   unknownMetaKeys,
 } from '../src/runtime.js';
-import { MaestroError } from '../src/types.js';
+import { MegaswarmError } from '../src/types.js';
 
 const META = "export const meta = { name: 'swallow', description: 'd' };\n";
 
@@ -164,12 +164,12 @@ describe('fatal programmer/config errors inside parallel() and pipeline()', () =
     'write_tool_without_isolation',
     'nested_workflow',
     'determinism',
-  ] as const)('pipeline() rethrows MaestroError(%s) instead of nulling the slot', async (code) => {
+  ] as const)('pipeline() rethrows MegaswarmError(%s) instead of nulling the slot', async (code) => {
     const onSwallowed = vi.fn();
     const h: HostHooks = {
       ...hooks(onSwallowed),
       agent: async () => {
-        throw new MaestroError(`bad:${code}`, code);
+        throw new MegaswarmError(`bad:${code}`, code);
       },
     };
     await expect(
@@ -179,14 +179,14 @@ describe('fatal programmer/config errors inside parallel() and pipeline()', () =
   });
 
   it.each(['schema_invalid', 'budget_exceeded', 'agent_cap', 'run_stopped'] as const)(
-    'non-fatal MaestroError(%s) remains swallowed as null inside parallel()',
+    'non-fatal MegaswarmError(%s) remains swallowed as null inside parallel()',
     async (code) => {
-      expect(isFatalScriptError(new MaestroError('non-fatal', code))).toBe(false);
+      expect(isFatalScriptError(new MegaswarmError('non-fatal', code))).toBe(false);
       const seen: number[] = [];
       const h: HostHooks = {
         ...hooks((_w, i) => seen.push(i)),
         agent: async (p: string) => {
-          if (p === 'bad') throw new MaestroError(`nf:${code}`, code);
+          if (p === 'bad') throw new MegaswarmError(`nf:${code}`, code);
           return 'ok';
         },
       };

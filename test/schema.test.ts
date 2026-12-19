@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { assertSatisfiableSchema, validateAgainstSchema } from '../src/schema.js';
-import { MaestroError } from '../src/types.js';
+import { MegaswarmError } from '../src/types.js';
 
 const FINDINGS = {
   type: 'object',
@@ -30,7 +30,7 @@ function code(schema: unknown): string | undefined {
   try {
     assertSatisfiableSchema(schema);
   } catch (e) {
-    return e instanceof MaestroError ? e.code : 'other';
+    return e instanceof MegaswarmError ? e.code : 'other';
   }
   return undefined;
 }

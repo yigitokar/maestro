@@ -34,7 +34,7 @@ afterEach(async () => {
 });
 
 async function tmp(): Promise<string> {
-  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-cli-codex-')));
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-cli-codex-')));
   dirs.push(dir);
   await writeFile(path.join(dir, 'demo.js'), SCRIPT);
   return dir;
@@ -86,7 +86,7 @@ describe('CLI runner selection', () => {
   it('keeps an offline retry offline when --dry-run was omitted', async () => {
     const cwd = await tmp();
     const source = await cli(['run', 'demo.js', '--dry-run'], cwd);
-    const id = /maestro: run (\S+)/.exec(source.stderr)![1]!;
+    const id = /megaswarm: run (\S+)/.exec(source.stderr)![1]!;
     const res = await cli(['run', '--resume', id, '--runner', 'codex'], cwd);
     expect(res.code).toBe(1);
     expect(res.stderr).toContain('Use --dry-run');

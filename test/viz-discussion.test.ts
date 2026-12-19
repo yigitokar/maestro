@@ -11,7 +11,7 @@ import { run } from '../src/workflow.js';
 
 let cwd: string;
 beforeEach(async () => {
-  cwd = await mkdtemp(path.join(os.tmpdir(), 'maestro-viz-discussion-'));
+  cwd = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-viz-discussion-'));
 });
 afterEach(async () => {
   await rm(cwd, { recursive: true, force: true });
@@ -104,11 +104,11 @@ describe('discussion viewer', () => {
     let response: Response;
     try {
       const live = await (await fetch(server.url)).text();
-      token = JSON.parse(live.split('window.__MAESTRO__ = ')[1]!.split(';</script>')[0]!).finalToken;
+      token = JSON.parse(live.split('window.__MEGASWARM__ = ')[1]!.split(';</script>')[0]!).finalToken;
       expect(token).toBeTruthy();
       expect((await fetch(url)).status).toBe(403);
       response = await fetch(url, {
-        headers: { 'x-maestro-token': token },
+        headers: { 'x-megaswarm-token': token },
         signal: AbortSignal.timeout(4000),
       });
       expect(response.ok).toBe(true);
@@ -117,7 +117,7 @@ describe('discussion viewer', () => {
       await server.close();
     }
     const final = await response.json();
-    const embedded = JSON.parse(saved.split('window.__MAESTRO__ = ')[1]!.split(';</script>')[0]!);
+    const embedded = JSON.parse(saved.split('window.__MEGASWARM__ = ')[1]!.split(';</script>')[0]!);
     expect(final).toEqual(embedded);
     expect(saved).not.toContain(token);
     expect(saved).not.toContain('<script>fail()');

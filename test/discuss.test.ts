@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli.js';
 import { CodexRunner } from '../src/codex-runner.js';
-import { discussionGatewayKey } from '../src/discuss.js';
+import { discussionGatewayKey, discussionScript, isBundledDiscussion } from '../src/discuss.js';
 import { GatewayRunner } from '../src/gateway-runner.js';
 import { GeminiRunner } from '../src/gemini-runner.js';
 import { readEntries } from '../src/journal.js';
@@ -18,7 +18,7 @@ const panel = { A: 'gemini-4-neon', B: 'gpt-6.3-astra', C: 'claude-opus-5-5' };
 const topic = 'Should a run stop on the first failure?';
 
 beforeEach(async () => {
-  cwd = await mkdtemp(path.join(os.tmpdir(), 'maestro-discuss-'));
+  cwd = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-discuss-'));
 });
 
 afterEach(async () => {
@@ -35,7 +35,7 @@ async function cli(argv: string[], env: Record<string, string> = {}) {
     stdout: { write: (s) => (stdout += s) },
     stderr: { write: (s) => (stderr += s), isTTY: false },
   });
-  return { code, stdout, stderr, id: /maestro: run (\S+)/.exec(stderr)?.[1] };
+  return { code, stdout, stderr, id: /megaswarm: run (\S+)/.exec(stderr)?.[1] };
 }
 
 function mockPanel(failOnce?: number) {
@@ -52,7 +52,27 @@ function mockPanel(failOnce?: number) {
   return fake;
 }
 
-describe('maestro discuss', () => {
+describe('megaswarm discuss', () => {
+  it('recognizes the previous bundled script and keeps its routing separate from edited scripts', async () => {
+    const legacy = path.join(cwd, '.maestro');
+    await mkdir(legacy);
+    const gateway = { neon: 'google/custom-neon' };
+    await writeFile(path.join(legacy, 'discuss.json'), JSON.stringify({ gateway }));
+    const bundled = await readFile(discussionScript, 'utf8');
+    const previous = bundled.replace('Megaswarm run records', 'Maestro run records');
+    expect(previous).not.toEqual(bundled);
+    const file = path.join(cwd, 'old.js');
+    await writeFile(file, previous);
+    expect(await isBundledDiscussion(file)).toBe(true);
+    await writeFile(file, `${previous}\n// edited`);
+    expect(await isBundledDiscussion(file)).toBe(false);
+
+    const result = await cli(['discuss', topic, '--dry-run', '--json']);
+    expect(result.code, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).panel.A).toBe(gateway.neon);
+    expect(result.stderr).toContain(path.join(legacy, 'runs'));
+  });
+
   it('routes independent openings, challenges both peers, returns each challenge to its target, then synthesizes', async () => {
     const fake = mockPanel();
     const result = await cli(['discuss', topic, '--concurrency', '3', '--json'], keys);
@@ -128,7 +148,7 @@ describe('maestro discuss', () => {
     });
     expect(result.stderr).toContain('budget: total 50000');
     expect(fake.liveCalls).toBe(0);
-    const dir = path.join(cwd, '.maestro', 'runs', result.id!);
+    const dir = path.join(cwd, '.megaswarm', 'runs', result.id!);
     expect(await readFile(path.join(dir, 'script.js'), 'utf8')).not.toContain('throw new Error("no")');
     expect(await readEntries(dir)).toHaveLength(10);
   });
@@ -151,28 +171,28 @@ describe('maestro discuss', () => {
     const env = { AI_GATEWAY_API_KEY: 'fake-gateway' };
     const res = await cli(['discuss', topic, '--runner', 'gateway', '--models', 'a/x,b/y,c/z'], env);
     expect(res.code).toBe(1);
-    await writeFile(path.join(cwd, '.maestro', 'discuss.json'), 'not a valid auto profile');
+    await writeFile(path.join(cwd, '.megaswarm', 'discuss.json'), 'not a valid auto profile');
     const again = await cli(['run', '--resume', res.id!, '--runner', 'gateway', '--viz', '--no-open'], env);
     expect(again.code, again.stderr).toBe(0);
     expect(fake.liveCalls).toBe(11);
     expect(JSON.parse(again.stdout).synthesis.recommendation).toBe('call-10.recommendation');
-    expect(again.stderr).toContain('maestro viz: saved file:');
+    expect(again.stderr).toContain('megaswarm viz: saved file:');
   });
 
   it('mixes Gateway with desktop Codex for a project and keeps those routes on resume', async () => {
     const gateway = { neon: 'google/gemini-4-neon', claude: 'anthropic/claude-opus-5.5' };
-    await mkdir(path.join(cwd, '.maestro'));
+    await mkdir(path.join(cwd, '.megaswarm'));
     await writeFile(
-      path.join(cwd, '.maestro', 'discuss.json'),
+      path.join(cwd, '.megaswarm', 'discuss.json'),
       JSON.stringify({ gateway, codex: 'desktop' }),
     );
     await writeFile(
       path.join(cwd, '.env.local'),
-      'AI_GATEWAY_API_KEY="local-fake-key"\nMAESTRO_TEST_UNUSED=private',
+      'AI_GATEWAY_API_KEY="local-fake-key"\nMEGASWARM_TEST_UNUSED=private',
     );
     expect(await discussionGatewayKey(cwd, {})).toBe('local-fake-key');
     expect(await discussionGatewayKey(cwd, { AI_GATEWAY_API_KEY: 'shell-key' })).toBe('shell-key');
-    expect(process.env.MAESTRO_TEST_UNUSED).toBeUndefined();
+    expect(process.env.MEGASWARM_TEST_UNUSED).toBeUndefined();
     const fake = mockPanel(1);
     const viaGateway = vi.spyOn(GatewayRunner.prototype, 'run').mockImplementation((req) => fake.run(req));
     const env = { CODEX_APP_RUNTIME_CLI_PATH: process.execPath };
@@ -197,7 +217,7 @@ describe('maestro discuss', () => {
     }
     expect(GeminiRunner.prototype.run).not.toHaveBeenCalled();
     expect(AnthropicRunner.prototype.run).not.toHaveBeenCalled();
-    const dir = path.join(cwd, '.maestro', 'runs', res.id!);
+    const dir = path.join(cwd, '.megaswarm', 'runs', res.id!);
     for (const f of ['args.json', 'journal.jsonl', 'events.jsonl', 'run.json', 'outcome.json']) {
       expect(await readFile(path.join(dir, f), 'utf8')).not.toContain('local-fake-key');
     }
@@ -208,8 +228,8 @@ describe('maestro discuss', () => {
     const fake = mockPanel();
     await writeFile(path.join(cwd, '.env.local'), 'AI_GATEWAY_API_KEY=unused-test-key');
     expect((await cli(['discuss', topic])).stderr).toContain('GEMINI_API_KEY');
-    await mkdir(path.join(cwd, '.maestro'));
-    const file = path.join(cwd, '.maestro', 'discuss.json');
+    await mkdir(path.join(cwd, '.megaswarm'));
+    const file = path.join(cwd, '.megaswarm', 'discuss.json');
     await writeFile(file, JSON.stringify({ codex: './untrusted' }));
     expect((await cli(['discuss', topic], keys)).stderr).toContain('discuss.json');
     await writeFile(file, JSON.stringify({ gateway: { neon: 'missing-provider' } }));
@@ -232,10 +252,10 @@ describe('maestro discuss', () => {
   it('can follow a dry run with the local viewer and keep stdout machine-readable', async () => {
     const res = await cli(['discuss', topic, '--viz', '--no-open', '--dry-run', '--json']);
     expect(res.code, res.stderr).toBe(0);
-    expect(res.stderr).toContain('maestro viz: http://127.0.0.1:');
+    expect(res.stderr).toContain('megaswarm viz: http://127.0.0.1:');
     expect(JSON.parse(res.stdout).panel).toEqual(panel);
-    expect(res.stderr).toContain('maestro viz: saved file:');
-    const report = await readFile(path.join(cwd, '.maestro', 'runs', res.id!, 'discussion.html'), 'utf8');
+    expect(res.stderr).toContain('megaswarm viz: saved file:');
+    const report = await readFile(path.join(cwd, '.megaswarm', 'runs', res.id!, 'discussion.html'), 'utf8');
     expect(report).toContain(panel.A);
     expect(report).toContain('dry-run #10.recommendation');
   });
@@ -250,7 +270,7 @@ describe('maestro discuss', () => {
       expect(res.stderr).toContain(
         failed === 4 ? 'Challenges incomplete for gpt-6.3-astra' : 'Synthesis incomplete',
       );
-      expect(res.stderr).toContain(`maestro run --resume ${res.id} --runner auto`);
+      expect(res.stderr).toContain(`megaswarm run --resume ${res.id} --runner auto`);
       expect(fake.liveCalls).toBe(failed === 4 ? 6 : 10);
       const again = await cli(['run', '--resume', res.id!, '--runner', 'auto'], keys);
       expect(again.code, again.stderr).toBe(0);

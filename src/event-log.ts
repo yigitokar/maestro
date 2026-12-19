@@ -1,6 +1,6 @@
 // <runDir>/events.jsonl: every WorkflowEvent of a run with the wall-clock time it happened, plus a few
 // file-only lines (run_start, agent_prompt, run_end). The journal stays the source of truth for results
-// and resume; this file only answers "when" and "what was asked", for `maestro viz`. It is audit-only:
+// and resume; this file only answers "when" and "what was asked", for `megaswarm viz`. It is audit-only:
 // a write failure is reported once and never fails the run. Each start or resume appends, so one file
 // can hold several attempts, each opened by its own run_start line.
 

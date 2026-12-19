@@ -1,4 +1,4 @@
-// The review-changes A/B on ReviewBench (docs/eval.md 10): runs every PR × arm × repeat as one Maestro
+// The review-changes A/B on ReviewBench (docs/eval.md 10): runs every PR × arm × repeat as one Megaswarm
 // run in a checkout that ends at the PR's head, and writes each cell's findings in the benchmark's
 // judging format.
 //   npm run build && node eval/reviewbench/run.js --out eval/data/rb/<name> [--arms A,B,C] [--repeats 3]
@@ -53,7 +53,7 @@ const seed = number('--seed', 20261114);
 const maxDollars = number('--max-dollars', 50);
 const cellBudget = parseBudgetDirective(flag('--cell-budget') ?? '400k');
 if (cellBudget === null) die(`invalid --cell-budget "${flag('--cell-budget')}" (e.g. 400k)`);
-const model = flag('--model') ?? process.env.MAESTRO_MODEL ?? MODEL;
+const model = flag('--model') ?? process.env.MEGASWARM_MODEL ?? process.env.MAESTRO_MODEL ?? MODEL;
 const skepticEffort = flag('--skeptic-effort') ?? 'high';
 if (!dryRun && !process.env.ANTHROPIC_API_KEY)
   die('ANTHROPIC_API_KEY is not set. Export it, or use --dry-run.');
@@ -120,7 +120,7 @@ const dryRules = [
     }),
   },
 ];
-const dryCwd = dryRun ? mkdtempSync(path.join(os.tmpdir(), 'maestro-rb-')) : undefined;
+const dryCwd = dryRun ? mkdtempSync(path.join(os.tmpdir(), 'megaswarm-rb-')) : undefined;
 
 const plan = cells(tasks, arms, repeats, seed);
 const todo = plan.filter((c) => done.get(c.id)?.status !== 'ok');
@@ -183,7 +183,7 @@ for (const [i, cell] of todo.entries()) {
         cached_tokens: tokens.cacheRead,
         ...(dollars !== null ? { cost_usd: dollars } : {}),
       };
-      const { input, dropped } = toJudgingInput(cell.task, `maestro-${cell.arm}`, findings, usage);
+      const { input, dropped } = toJudgingInput(cell.task, `megaswarm-${cell.arm}`, findings, usage);
       const dir = path.join(outDir, 'findings', `${cell.arm}-r${cell.repeat}`);
       mkdirSync(dir, { recursive: true });
       writeFileSync(path.join(dir, `${key}.json`), `${JSON.stringify(input, null, 2)}\n`);

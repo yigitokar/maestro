@@ -24,7 +24,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
 });
 
-async function tmp(prefix = 'maestro-examples-'): Promise<string> {
+async function tmp(prefix = 'megaswarm-examples-'): Promise<string> {
   const d = await realpath(await mkdtemp(path.join(os.tmpdir(), prefix)));
   dirs.push(d);
   return d;
@@ -39,7 +39,7 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 async function makeRepo(): Promise<string> {
-  const dir = await tmp('maestro-examples-repo-');
+  const dir = await tmp('megaswarm-examples-repo-');
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.name', 'Test');
   git(dir, 'config', 'user.email', 'test@example.com');
@@ -64,7 +64,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // -----------------------------------------------------------------------------------------------------
 
-describe.each(['README.md', 'docs/maestro/getting-started.md'])('quick-review in %s', (file) => {
+describe.each(['README.md', 'docs/megaswarm/getting-started.md'])('quick-review in %s', (file) => {
   const markdown = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
   const script = [...markdown.matchAll(/```js\r?\n([\s\S]*?)\r?\n```/g)]
     .map((match) => match[1]!)

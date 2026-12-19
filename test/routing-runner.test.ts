@@ -29,7 +29,7 @@ describe('RoutingRunner & defaultModelRoute', () => {
   });
 
   it('routes heterogeneous models (Gemini + Codex + Anthropic) within one workflow run across shared journal and budget', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'maestro-routing-'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-routing-'));
     dirs.push(dir);
     const anthropicFake = new FakeRunner((req) => ({ result: `claude:${req.model}:${req.prompt}` }));
     const codexFake = new FakeRunner((req) => ({ result: `codex:${req.model}:${req.prompt}` }));
@@ -117,7 +117,7 @@ return { context, findings, verdict };`,
   });
 
   it('supports a custom route function returning a third AgentRunner directly and forwards maxRequestTokens', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'maestro-routing-custom-'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-routing-custom-'));
     dirs.push(dir);
     const localFake = new FakeRunner((req) => ({ result: `local:${req.prompt}` }));
     const router = new RoutingRunner({

@@ -14,7 +14,7 @@ let cwd: string;
 let recordPath: string;
 const controllers: AbortController[] = [];
 beforeEach(async () => {
-  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'maestro-app-server-test-')));
+  cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'megaswarm-app-server-test-')));
   recordPath = path.join(cwd, 'calls.jsonl');
   vi.stubEnv('FAKE_APP_SERVER_RECORD', recordPath);
   vi.stubEnv('FAKE_APP_SERVER_SCENARIO', '{}');
@@ -132,7 +132,7 @@ describe('Codex app-server live transport', () => {
     expect(records()[0].argv).toEqual(['app-server']);
   });
 
-  it('switches off user MCP servers on app-server and leaves the maestro_tools bridge on', async () => {
+  it('switches off user MCP servers on app-server and leaves the megaswarm_tools bridge on', async () => {
     vi.stubEnv(
       'FAKE_CODEX_MCP_LIST',
       JSON.stringify([{ name: 'supabase', enabled: true, transport: { type: 'stdio' } }]),
@@ -149,12 +149,12 @@ describe('Codex app-server live transport', () => {
     const result = await runner().run(req);
     expect(result).toMatchObject({ status: 'ok', result: 'ok' });
     const argv: string[] = records()[0].argv;
-    const bridgeIdx = argv.findIndex((a) => a.startsWith('mcp_servers.maestro_tools.'));
+    const bridgeIdx = argv.findIndex((a) => a.startsWith('mcp_servers.megaswarm_tools.'));
     expect(argv.slice(0, bridgeIdx - 1)).toEqual([
       'app-server',
       ...CODEX_MINIMAL_CONFIG_ARGS,
       '-c',
-      'mcp_servers.supabase.command="maestro-disabled"',
+      'mcp_servers.supabase.command="megaswarm-disabled"',
       '-c',
       'mcp_servers.supabase.enabled=false',
     ]);
@@ -544,7 +544,7 @@ describe('Codex app-server live transport', () => {
     expect(result.status).toBe('ok');
     expect(await readFile(path.join(cwd, 'changed.txt'), 'utf8')).toBe('new content');
     expect(git('status', '--porcelain')).toBe('');
-    expect(git('log', '-1', '--format=%s')).toBe('maestro(codex): review the code');
+    expect(git('log', '-1', '--format=%s')).toBe('megaswarm(codex): review the code');
     expect(calls('thread/start')[0].params.sandbox).toBe('workspace-write');
   });
 });

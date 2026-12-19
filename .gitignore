@@ -1,5 +1,7 @@
 node_modules/
 dist/
+megaswarm-*.tgz
+.megaswarm/
 .maestro/
 coverage/
 *.log

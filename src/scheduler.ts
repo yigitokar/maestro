@@ -2,7 +2,7 @@
 // per-call item limit for parallel()/pipeline(). Nested workflows share one instance, so they share
 // the same slots and the same agent counter; the scheduler itself knows nothing about workflows.
 import { availableParallelism } from 'node:os';
-import { LIMITS, MaestroError } from './types.js';
+import { LIMITS, MegaswarmError } from './types.js';
 
 /** Semaphore size: max(1, min(16, cpus - 2)) (spec 3.4). */
 export function defaultConcurrency(cpus: number = availableParallelism()): number {
@@ -41,7 +41,7 @@ export class Scheduler {
   /** Counts one live agent against the lifetime cap; returns its 0-based ordinal (spec 3.4, flow step 3). */
   admit(): number {
     if (this.admittedCount >= this.maxAgents) {
-      throw new MaestroError(
+      throw new MegaswarmError(
         `agent cap reached: ${this.maxAgents} agents already admitted in this run`,
         'agent_cap',
       );
@@ -68,7 +68,7 @@ export class Scheduler {
   /** A single parallel()/pipeline() call may carry at most 4096 items; overflow is an explicit error. */
   checkItems(count: number, where: 'parallel' | 'pipeline'): void {
     if (count > LIMITS.maxItemsPerCall) {
-      throw new MaestroError(
+      throw new MegaswarmError(
         `${where}() got ${count} items; the limit per call is ${LIMITS.maxItemsPerCall}`,
         'item_limit',
       );

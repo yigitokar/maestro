@@ -1,4 +1,4 @@
-// `maestro viz <runId> --widget`: the run's latest attempt as an HTML fragment for a chat host's
+// `megaswarm viz <runId> --widget`: the run's latest attempt as an HTML fragment for a chat host's
 // inline widget tool (Claude's show_widget): no document skeleton, transparent background, the
 // host's CSS tokens for text and surfaces, weights 400/500, nothing under 11px, no fixed
 // positioning and no inner scrolling. It is a snapshot: data is embedded and nothing is fetched.

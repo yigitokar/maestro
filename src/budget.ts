@@ -2,7 +2,7 @@
 // reservation so N parallel agents cannot all slip in at the edge, and per-turn abort of every
 // active lease the moment spent crosses total.
 
-import { type BudgetView, LIMITS, MaestroError } from './types.js';
+import { type BudgetView, LIMITS, MegaswarmError } from './types.js';
 
 export interface BudgetLease {
   /** Aborted as soon as spent > total while this lease is active. */
@@ -91,7 +91,7 @@ export class Budget implements BudgetView {
     if (this.total !== null) {
       const total = this.total;
       if (this.spentTokens > total || this.spentTokens + (this.inflightCount + 1) * this.reserve() > total) {
-        throw new MaestroError(
+        throw new MegaswarmError(
           `budget exceeded: spent ${this.spentTokens} + ${this.inflightCount + 1} × reserve ${this.reserve()} > total ${total}`,
           'budget_exceeded',
         );
@@ -153,7 +153,7 @@ export class Budget implements BudgetView {
     this.spentTokens += tokens;
     // spec 3.5: strictly spent > total aborts every registered signal; new entries then throw.
     if (this.total !== null && this.spentTokens > this.total) {
-      const reason = new MaestroError(
+      const reason = new MegaswarmError(
         `budget exceeded: spent ${this.spentTokens} > total ${this.total}`,
         'budget_exceeded',
       );

@@ -1,5 +1,5 @@
-// Native eval runner & side-by-side run diff (`maestro eval` & `maestro eval diff <run-a> <run-b>`).
-// Runs a Maestro workflow script across a JSON/JSONL dataset of cases, grades each case via
+// Native eval runner & side-by-side run diff (`megaswarm eval` & `megaswarm eval diff <run-a> <run-b>`).
+// Runs a Megaswarm workflow script across a JSON/JSONL dataset of cases, grades each case via
 // declarative expectations or a custom JS grader, persists results to <stateDir>/evals/<evalId>/eval.json,
 // optionally seeds upstream caches from an earlier eval run (`fromEvalId` / `from`), and compares
 // two eval runs (or two individual workflow runs) with score, case-status, token/cost, and [CACHE HIT] deltas.
@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { resolveGeminiModel } from './gemini-runner.js';
 import { canonicalJSON, readEntries } from './journal.js';
 import { defaultModelRoute } from './routing-runner.js';
+import { resolveStateDir } from './state-dir.js';
 import type { AgentRunner, Entry, Usage } from './types.js';
 import { DEFAULT_MODEL } from './types.js';
 import { addUsage, cacheReadRatio, totalInput } from './usage.js';
@@ -609,7 +610,7 @@ export async function listEvalRecords(stateDir: string, limit?: number): Promise
 /** Runs a workflow across an eval dataset, grades every case, and persists `<stateDir>/evals/<evalId>/eval.json`. */
 export async function runEval(opts: RunEvalOptions): Promise<EvalRecord> {
   const cwd = path.resolve(opts.cwd ?? process.cwd());
-  const stateDir = path.resolve(cwd, opts.stateDir ?? '.maestro');
+  const stateDir = resolveStateDir(cwd, opts.stateDir);
   const evalId = opts.evalId ?? generateEvalId();
   if (!SAFE_ID.test(evalId)) throw new Error(`invalid evalId "${evalId}"`);
   if ((opts.script === undefined) === (opts.scriptPath === undefined)) {
@@ -1030,7 +1031,7 @@ export function formatEvalSummary(record: EvalRecord): string {
 
 function failureDetails(c: CaseStatusDiff): string {
   const reason = c.afterReason ? ` (${c.afterReason})` : '';
-  const hint = c.afterRunId ? ` · inspect: \`maestro inspect ${c.afterRunId} --compact\`` : '';
+  const hint = c.afterRunId ? ` · inspect: \`megaswarm inspect ${c.afterRunId} --compact\`` : '';
   return reason + hint;
 }
 

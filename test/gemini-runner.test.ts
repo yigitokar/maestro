@@ -15,7 +15,7 @@ import {
 } from '../src/gemini-runner.js';
 import { COMMIT_REMINDER_MESSAGE, SUBMIT_RESULT_TOOL_NAME } from '../src/runner.js';
 import type { AgentProgress, RunRequest, ToolDef, Usage } from '../src/types.js';
-import { MaestroError } from '../src/types.js';
+import { MegaswarmError } from '../src/types.js';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -90,7 +90,7 @@ describe('GeminiRunner helpers', () => {
     );
   });
 
-  it('maps Maestro Effort levels to Gemini ThinkingLevel', () => {
+  it('maps Megaswarm Effort levels to Gemini ThinkingLevel', () => {
     expect(toGeminiThinkingLevel(undefined)).toBeUndefined();
     expect(toGeminiThinkingLevel('low')).toBe('low');
     expect(toGeminiThinkingLevel('medium')).toBe('medium');
@@ -131,7 +131,7 @@ describe('GeminiRunner execution', () => {
       run: async () => 'ok',
     };
     const { req } = makeReq({ tools: [writeTool], isolated: false });
-    await expect(runner.run(req)).rejects.toBeInstanceOf(MaestroError);
+    await expect(runner.run(req)).rejects.toBeInstanceOf(MegaswarmError);
   });
 
   it('reports the model it sent: the runner override, else the resolved request model', async () => {
@@ -525,7 +525,7 @@ describe('GeminiRunner execution', () => {
   });
 
   it('prompts isolated writers once when uncommitted changes remain', async () => {
-    const repo = await mkdtemp(path.join(os.tmpdir(), 'maestro-gemini-git-'));
+    const repo = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-gemini-git-'));
     dirs.push(repo);
     execFileSync('git', ['init', '-q'], { cwd: repo });
     await writeFile(path.join(repo, 'dirty.txt'), 'uncommitted\n');

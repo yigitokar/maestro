@@ -7,7 +7,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ToolRegistry } from './custom-tools.js';
 import { agentCommandEnv } from './git-env.js';
-import { MaestroError, type ToolDef } from './types.js';
+import { MegaswarmError, type ToolDef } from './types.js';
 
 export const READ_TOOL_NAMES = ['read_file', 'grep', 'glob', 'bash'] as const;
 export const WRITE_TOOL_NAMES = ['write_file', 'edit_file', 'shell', 'git_commit'] as const;
@@ -597,7 +597,7 @@ export function buildTools(
     const tool = ALL_TOOLS.get(name) ?? custom.get(name);
     if (!tool) {
       const known = [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES, ...custom.keys()];
-      throw new MaestroError(`unknown tool "${name}" (known: ${known.join(', ')})`, 'unknown_tool');
+      throw new MegaswarmError(`unknown tool "${name}" (known: ${known.join(', ')})`, 'unknown_tool');
     }
     if (seen.has(name)) continue;
     seen.add(name);
@@ -605,7 +605,7 @@ export function buildTools(
   }
   const writers = out.filter((t) => t.write).map((t) => t.name);
   if (writers.length > 0 && !isolated) {
-    throw new MaestroError(
+    throw new MegaswarmError(
       `write tools (${writers.join(', ')}) require isolation: 'worktree'`,
       'write_tool_without_isolation',
     );

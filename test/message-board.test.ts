@@ -17,7 +17,7 @@ const handles: RunHandle[] = [];
 const meta = "export const meta = {name: 'board', description: 'test'};\n";
 
 beforeEach(async () => {
-  cwd = await mkdtemp(path.join(os.tmpdir(), 'maestro-board-'));
+  cwd = await mkdtemp(path.join(os.tmpdir(), 'megaswarm-board-'));
 });
 afterEach(async () => {
   for (const handle of handles) handle.stop();
