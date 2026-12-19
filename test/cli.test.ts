@@ -6,10 +6,12 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { main, watchParent } from '../src/cli.js';
+import { serveViz } from '../src/viz.js';
 
 beforeAll(() => {
   process.env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -30,13 +32,15 @@ async function tmp(): Promise<string> {
 async function cli(argv: string[], cwd: string, env: Record<string, string | undefined> = {}) {
   let stdout = '';
   let stderr = '';
+  const opened: string[] = [];
   const code = await main(argv, {
     cwd,
     env,
+    openBrowser: (url) => opened.push(url),
     stdout: { write: (s: string) => (stdout += s) },
     stderr: { write: (s: string) => (stderr += s), isTTY: false },
   });
-  return { code, stdout, stderr };
+  return { code, stdout, stderr, opened };
 }
 
 function git(cwd: string, ...args: string[]): string {
@@ -63,16 +67,60 @@ describe('megaswarm run', () => {
     expect(first.code, first.stderr).toBe(0);
     const id = /megaswarm: run (\S+)/.exec(first.stderr)![1]!;
     expect(first.stderr).toContain(path.join(cwd, '.maestro', 'runs', id));
+    const report = pathToFileURL(path.join(cwd, '.maestro', 'runs', id, 'viz.html'));
+    expect(first.opened).toEqual([report.href]);
+    expect(first.stderr).toContain('megaswarm viz: http://127.0.0.1:');
+    expect(readFileSync(report, 'utf8')).toContain('summarize x.title');
     expect((await cli(['runs', ...flags], dir)).stdout).toContain(id);
     expect((await cli(['show', id, ...flags], dir)).stdout).toContain('outcome: ok');
     const resumed = await cli(['run', '--resume', id, '--dry-run', ...flags], dir);
     expect(resumed.stderr).toContain('↺ sum');
+    expect(resumed.opened).toEqual([report.href]);
+    expect(readFileSync(report, 'utf8')).toContain('"cached":true');
     expect(existsSync(path.join(cwd, '.megaswarm'))).toBe(false);
 
     await mkdir(path.join(cwd, '.megaswarm'));
     expect((await cli(['runs', ...flags], dir)).stdout).not.toContain(id);
     const legacy = await cli(['runs', ...flags, '--state-dir', 'project/.maestro'], dir);
     expect(legacy.stdout).toContain(id);
+  });
+
+  it('supports explicit --viz, --no-open and --no-viz on regular workflows', async () => {
+    const dir = await tmp();
+    await writeFile(path.join(dir, 'demo.js'), SCRIPT);
+    const args = ['run', 'demo.js', '--dry-run', '--args', '{"topic":"x"}'];
+    const quiet = await cli([...args, '--viz', '--no-open'], dir);
+    expect(quiet.code, quiet.stderr).toBe(0);
+    expect(quiet.opened).toEqual([]);
+    expect(quiet.stderr).toContain('megaswarm viz: http://127.0.0.1:');
+    expect(quiet.stderr).toMatch(/megaswarm viz: saved file:.*\/viz.html/);
+
+    const disabled = await cli([...args, '--no-viz'], dir);
+    expect(disabled.code).toBe(0);
+    expect(disabled.opened).toEqual([]);
+    expect(disabled.stderr).not.toContain('megaswarm viz:');
+    const id = /megaswarm: run (\S+)/.exec(disabled.stderr)![1]!;
+    expect(existsSync(path.join(dir, '.megaswarm', 'runs', id, 'viz.html'))).toBe(false);
+    expect(disabled.stdout).toBe(quiet.stdout);
+  });
+
+  it('keeps the run result and opens the saved report if the requested port is busy', async () => {
+    const dir = await tmp();
+    await writeFile(path.join(dir, 'demo.js'), SCRIPT);
+    const other = await serveViz({ runId: 'other', runDir: dir });
+    try {
+      const result = await cli(
+        ['run', 'demo.js', '--dry-run', '--args', '{"topic":"port"}', '--port', String(other.port)],
+        dir,
+      );
+      expect(result.code, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout).topic).toBe('port');
+      expect(result.stderr).toContain('live viewer unavailable');
+      expect(result.opened).toEqual([expect.stringMatching(/^file:.*\/viz.html$/)]);
+      expect(readFileSync(new URL(result.opened[0]!), 'utf8')).toContain('summarize port.title');
+    } finally {
+      await other.close();
+    }
   });
 
   it('--dry-run --args prints the JSON result on stdout and progress on stderr', async () => {
@@ -199,6 +247,9 @@ throw new Error('boom');`,
     expect(failed.stderr).toContain('budget exceeded');
     const replayId = /megaswarm: replay (\S+)/.exec(failed.stderr)![1];
     expect(replayId).not.toBe(sourceId);
+    const report = pathToFileURL(path.join(dir, '.megaswarm', 'runs', replayId!, 'viz.html'));
+    expect(failed.opened).toEqual([report.href]);
+    expect(readFileSync(report, 'utf8')).toContain('budget exceeded');
     expect(failed.stderr.split('resume with: ')[1]?.trim()).toBe(
       `megaswarm run --resume ${replayId} --dry-run --budget 1`,
     );
@@ -208,6 +259,8 @@ throw new Error('boom');`,
     const res = await cli(['run', 'missing.js', '--dry-run'], await tmp());
     expect(res.code).toBe(1);
     expect(res.stderr).not.toContain('resume with:');
+    expect(res.opened).toEqual([]);
+    expect(res.stderr).not.toContain('megaswarm viz:');
   });
 
   it('without --dry-run and without ANTHROPIC_API_KEY: explains and exits 1, nothing runs', async () => {
@@ -225,6 +278,8 @@ throw new Error('boom');`,
       ['run', 'x.js', '--budget', 'lots', '--dry-run'],
       ['run', 'x.js', '--args', '{nope', '--dry-run'],
       ['run', 'x.js', '--concurrency', '0', '--dry-run'],
+      ['run', 'x.js', '--viz', '--no-viz', '--dry-run'],
+      ['run', 'x.js', '--port', '-1', '--dry-run'],
       ['run', 'x.js', '--frobnicate'],
       ['run'],
     ]) {
@@ -284,14 +339,16 @@ function mcpCli(argv: string[], cwd: string, env: Record<string, string | undefi
   const toServer = new PassThrough();
   const toClient = new PassThrough();
   let stderr = '';
+  const opened: string[] = [];
   const code = main(['mcp', ...argv], {
     cwd,
     env,
+    openBrowser: (url) => opened.push(url),
     stdin: toServer,
     stdout: toClient,
     stderr: { write: (s: string) => (stderr += s), isTTY: false },
   });
-  return { code, toServer, toClient, stderr: () => stderr };
+  return { code, toServer, toClient, stderr: () => stderr, opened };
 }
 
 describe('megaswarm mcp', () => {
@@ -326,6 +383,10 @@ describe('megaswarm mcp', () => {
       await new Promise((r) => setTimeout(r, 10));
     }
     expect(last).toMatchObject({ status: 'done', result: { topic: 'mcp' } });
+    const report = pathToFileURL(path.join(dir, '.megaswarm', 'runs', runId, 'viz.html'));
+    expect(last.vizUrl).toBe(report.href);
+    expect(m.opened).toEqual([report.href]);
+    expect(readFileSync(report, 'utf8')).toContain('summarize mcp.title');
     // Runs land under --cwd's .megaswarm; the dry run never needs a key, so nothing is warned.
     expect(readFileSync(path.join(dir, '.megaswarm', 'runs', runId, 'script.js'), 'utf8')).toBe(SCRIPT);
     expect(m.stderr()).toBe('');
@@ -333,6 +394,66 @@ describe('megaswarm mcp', () => {
     // The client disconnecting (stdin EOF) ends the command: the bin's top-level await settles.
     m.toServer.end();
     expect(await m.code).toBe(0);
+  });
+
+  it('opens one live MCP timeline and replaces its URL with the report when stopped', async () => {
+    const dir = await tmp();
+    const m = mcpCli(['--runner', 'codex'], dir);
+    const client = new Client({ name: 'test', version: '0.0.0' });
+    await client.connect(new StdioServerTransport(m.toClient, m.toServer));
+    try {
+      const script = "export const meta = {name:'waiting',description:'d'}; await new Promise(() => {});";
+      const started = await client.callTool({ name: 'Workflow', arguments: { script } });
+      const { runId } = JSON.parse((started.content as any)[0].text);
+      await vi.waitFor(() => expect(m.opened).toHaveLength(1), { timeout: 5000 });
+      const live = await client.callTool({ name: 'WorkflowResult', arguments: { runId } });
+      const { vizUrl } = JSON.parse((live.content as any)[0].text);
+      expect(vizUrl).toMatch(/^http:\/\/127\.0\.0\.1:/);
+      expect(m.opened).toEqual([vizUrl]);
+      // The command can finish while the system browser is still starting up.
+      await client.callTool({ name: 'WorkflowStop', arguments: { runId } });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const page = await (await fetch(vizUrl)).text();
+      const { finalToken } = JSON.parse(page.split('window.__MEGASWARM__ = ')[1]!.split(';</script>')[0]!);
+      const final = await fetch(`${vizUrl}api/final`, {
+        headers: { 'x-megaswarm-token': finalToken },
+        signal: AbortSignal.timeout(4000),
+      });
+      expect(await final.json()).toMatchObject({ runId, snapshot: { outcome: { ok: false } } });
+      const result = await client.callTool({ name: 'WorkflowResult', arguments: { runId, wait: true } });
+      const report = pathToFileURL(path.join(dir, '.megaswarm', 'runs', runId, 'viz.html'));
+      expect(JSON.parse((result.content as any)[0].text)).toMatchObject({
+        status: 'failed',
+        vizUrl: report.href,
+      });
+      expect(readFileSync(report, 'utf8')).toContain('stopped by user');
+      expect(m.opened).toEqual([vizUrl]);
+      await expect(fetch(vizUrl)).rejects.toThrow();
+    } finally {
+      m.toServer.end();
+      await m.code;
+    }
+  });
+
+  it('honors --no-viz for MCP workflows', async () => {
+    const dir = await tmp();
+    const m = mcpCli(['--dry-run', '--no-viz'], dir);
+    const client = new Client({ name: 'test', version: '0.0.0' });
+    await client.connect(new StdioServerTransport(m.toClient, m.toServer));
+    try {
+      const started = await client.callTool({
+        name: 'Workflow',
+        arguments: { script: SCRIPT, args: '{"topic":"mcp"}' },
+      });
+      const { runId } = JSON.parse((started.content as any)[0].text);
+      const result = await client.callTool({ name: 'WorkflowResult', arguments: { runId, wait: true } });
+      expect(JSON.parse((result.content as any)[0].text)).not.toHaveProperty('vizUrl');
+      expect(m.opened).toEqual([]);
+      expect(existsSync(path.join(dir, '.megaswarm', 'runs', runId, 'viz.html'))).toBe(false);
+    } finally {
+      m.toServer.end();
+      await m.code;
+    }
   });
 
   it('without ANTHROPIC_API_KEY it warns on stderr and still starts; nothing goes to stdout', async () => {

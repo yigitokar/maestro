@@ -18,6 +18,7 @@ Every run gets an id such as `20261025-150301-a1b2c3` and a directory `.megaswar
 | `blobs/` | Results, traces and failure inputs larger than 64 KB, one file each. A row with `failureInputBlob: true` stores its input in `blobs/<key>.input.json`. |
 | `events.jsonl` | Timestamped events used for the timeline and compatibility checks on older runs. `megaswarm eval` prices a live call using the model on its `agent_end` event. |
 | `outcome.json` | The final result or error, written when the run ends. |
+| `viz.html` or `discussion.html` | Standalone timeline saved by default for CLI and MCP runs. It includes prompts, results and tool traces. Keep it private. |
 
 Add `.megaswarm/` to your `.gitignore`.
 
@@ -133,11 +134,15 @@ megaswarm show <runId> find:security
 
 ### The timeline
 
+The CLI and MCP server open the timeline automatically for each run, resume and replay. The live server closes when the run ends. You can keep using the open tab or open the saved report later. Use `--no-open` to suppress the browser launch or `--no-viz` to skip the viewer and report.
+
+To reopen the viewer from the journal and event log, run the following command.
+
 ```bash
 megaswarm viz <runId>
 ```
 
-Opens a page in the browser:
+The timeline shows when each agent ran and what it returned.
 
 - Each phase is a lane, each agent a bar. The thin line before a bar is the time the agent waited for a slot.
 - Colors show running, done, null, skipped and reused from cache.
@@ -146,7 +151,7 @@ Opens a page in the browser:
 - The header shows agent counts, duration, tokens, cache ratio and budget.
 - For a resumed run you can switch between attempts.
 
-The page reads the run's files once a second, so it follows a run that is still going, including one started by another process. The server listens on `127.0.0.1` only and stops with Ctrl-C.
+The page reads the run's files once a second, so it follows a run that is still going, including one started by another process. The standalone `megaswarm viz` server listens on `127.0.0.1` only and stops with Ctrl-C.
 
 | Flag | Effect |
 |---|---|

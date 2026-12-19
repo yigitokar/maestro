@@ -8,6 +8,8 @@ import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { writeAtomicFile } from './atomic-json.js';
 import { type EventLogLine, readEventLines } from './event-log.js';
 import { readEntries, readResultBlob, readTrace } from './journal.js';
 import type { Entry, EntryStatus, Trace, Usage } from './types.js';
@@ -215,7 +217,62 @@ export async function exportVizWidget(runDir: string, runId: string): Promise<st
 export interface VizServer {
   url: string;
   port: number;
-  close(): Promise<void>;
+  /** Optionally allow a browser that is still starting to subscribe to the final snapshot. */
+  close(waitForViewerMs?: number): Promise<void>;
+}
+
+export interface RunVizOptions {
+  port?: number;
+  dryRun?: boolean;
+  openBrowser?(url: string): void;
+  warn(message: string): void;
+}
+
+/** One viewer per attempt. A fast or cached run can finish before a browser connects, so open
+ * the saved page for those runs. A failed bind still leaves a usable offline report. */
+export function startRunViz(
+  run: { runDir: string; runId: string },
+  options: RunVizOptions,
+  onUrl: (url: string) => void,
+  filename = 'viz.html',
+): () => Promise<void> {
+  const file = join(run.runDir, filename);
+  let timer: NodeJS.Timeout | undefined;
+  let openingUntil = 0;
+  const save = async (html: string) => {
+    await writeAtomicFile(file, html);
+    const url = pathToFileURL(file).href;
+    onUrl(url);
+    if (!openingUntil) options.openBrowser?.(url);
+  };
+  const ready = serveViz({ ...run, port: options.port, onSnapshot: save }).then(
+    (server) => {
+      onUrl(server.url);
+      if (options.openBrowser && !options.dryRun) {
+        timer = setTimeout(() => {
+          openingUntil = performance.now() + 1500;
+          options.openBrowser?.(server.url);
+        }, 300);
+      }
+      return server;
+    },
+    (err) => {
+      options.warn(`live viewer unavailable: ${String(err)}`);
+    },
+  );
+  return async () => {
+    const server = await ready;
+    clearTimeout(timer);
+    try {
+      if (server) await server.close(Math.max(0, openingUntil - performance.now()));
+      else await save(await exportVizHtml(run.runDir, run.runId));
+    } catch (err) {
+      options.warn(`could not save ${filename}: ${String(err)}`);
+    } finally {
+      // A long-lived MCP process may have shown hundreds of different journals.
+      rowCache.delete(run.runDir);
+    }
+  };
 }
 
 const KEY = /^[A-Za-z0-9:._-]{1,200}$/;
@@ -242,6 +299,7 @@ export async function serveViz(opts: {
   const { runDir, runId } = opts;
   const host = opts.host ?? '127.0.0.1';
   const viewers = new Set<ServerResponse>();
+  let viewerReady: (() => void) | undefined;
   let finalBody: string | undefined;
   const finalToken = opts.onSnapshot ? randomBytes(16).toString('hex') : undefined;
   const page = vizPage({ mode: 'live', runId, finalToken });
@@ -262,6 +320,7 @@ export async function serveViz(opts: {
       });
       res.flushHeaders();
       viewers.add(res);
+      viewerReady?.();
       res.on('close', () => viewers.delete(res));
       return;
     }
@@ -304,9 +363,18 @@ export async function serveViz(opts: {
   return {
     url: `http://${host}:${port}/`,
     port,
-    async close() {
+    async close(waitForViewerMs = 0) {
       try {
         if (opts.onSnapshot) {
+          if (!viewers.size && waitForViewerMs > 0) {
+            await new Promise<void>((resolve) => {
+              const timeout = setTimeout(resolve, waitForViewerMs);
+              viewerReady = () => {
+                clearTimeout(timeout);
+                resolve();
+              };
+            });
+          }
           const data = await staticView(runDir, runId);
           finalBody = JSON.stringify(data);
           for (const viewer of viewers) viewer.end(finalBody);
