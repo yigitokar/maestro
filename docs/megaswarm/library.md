@@ -145,6 +145,7 @@ messages.push({ role: 'user', content: [toToolResultBlock(toolUse.id, res)] });
 - `megaswarmToolDefinition()` returns the tool definition. Its description tells the model when a workflow is worth starting and when it is not.
 - `handleWorkflowToolCall()` validates the call, starts the run in the background and returns at once. A bad call returns `{ is_error: true, content }`; it does not throw.
 - The result arrives through `onComplete` as `{ ok: true, result }` or `{ ok: false, error }`.
+- `onStart(runId, runDir)` is called when the run exists and can be stopped, before the call returns. Before a resume starts, the call reads files and asks git what changed. If your user left in that time, `onStart` is the place to stop the run.
 - A script can leave behind a promise of its own, such as `agent(...).then(...)`, that fails while nothing awaits it. Node ends a process for that. The CLI and the MCP server log it in the run and go on. In your own process you need an `unhandledRejection` handler for that.
 
 Runs started this way are controlled by id:

@@ -46,6 +46,8 @@ export type WorkflowOutcome = { ok: true; result: unknown } | { ok: false; error
 
 export interface WorkflowToolContext
   extends Omit<RunOptions, 'script' | 'scriptPath' | 'name' | 'args' | 'resumeFromRunId'> {
+  /** Called once the run exists and can be stopped, before the tool call returns and before onComplete. */
+  onStart?(runId: string, runDir: string): void;
   /** Called once when the run settles, so the harness can hand the result back to the model. */
   onComplete?(runId: string, outcome: WorkflowOutcome): void;
 }
@@ -177,6 +179,22 @@ function present(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0;
 }
 
+/** From here on the run can be stopped by its id. onStart comes before anything of the run can settle. */
+function register(handle: RunHandle, { onStart, onComplete }: WorkflowToolContext): void {
+  const { runId, runDir } = handle;
+  liveRuns.set(runId, { handle });
+  // Unregistered before onComplete, so a stop from inside onComplete sees a settled run.
+  const settled = (outcome: WorkflowOutcome) => {
+    liveRuns.delete(runId);
+    onComplete?.(runId, outcome);
+  };
+  handle.promise.then(
+    (result) => settled({ ok: true, result }),
+    (err) => settled({ ok: false, error: runErrorText(err) }),
+  );
+  onStart?.(runId, runDir);
+}
+
 /** The caller can still stop the run when it hears at the start that old answers are about old code. */
 async function staleWarning(
   run: Omit<Parameters<typeof findStaleAnswers>[0], 'now'>,
@@ -289,25 +307,14 @@ export async function handleWorkflowToolCall(
     }
   }
 
-  const { onComplete, ...runOpts } = ctx;
+  const { onStart, onComplete, ...runOpts } = ctx;
   let handle: ReturnType<typeof run>;
   try {
     handle = run({ ...runOpts, cwd, stateDir, script, args, resumeFromRunId: resume });
   } catch (err) {
     return fail(errorText(err));
   }
-  liveRuns.set(handle.runId, { handle });
-  // Unregistered before onComplete, so a stop from inside onComplete sees a settled run.
-  handle.promise.then(
-    (result) => {
-      liveRuns.delete(handle.runId);
-      onComplete?.(handle.runId, { ok: true, result });
-    },
-    (err) => {
-      liveRuns.delete(handle.runId);
-      onComplete?.(handle.runId, { ok: false, error: runErrorText(err) });
-    },
-  );
+  register(handle, ctx);
   const scriptPath = path.join(handle.runDir, 'script.js');
   return { runId: handle.runId, scriptPath, status: 'started', ...stale };
 }
@@ -390,7 +397,7 @@ export async function handleWorkflowReplayCall(
 
   const rows = seed.seededRows;
   const stale = await staleWarning({ cwd, stateDir, rows, saved: saved?.code, script: script ?? stored });
-  const { onComplete, ...runOpts } = ctx;
+  const { onStart, onComplete, ...runOpts } = ctx;
   let handle: ReturnType<typeof run>;
   try {
     handle = run({
@@ -404,17 +411,7 @@ export async function handleWorkflowReplayCall(
   } catch (err) {
     return fail(errorText(err));
   }
-  liveRuns.set(handle.runId, { handle });
-  handle.promise.then(
-    (result) => {
-      liveRuns.delete(handle.runId);
-      onComplete?.(handle.runId, { ok: true, result });
-    },
-    (err) => {
-      liveRuns.delete(handle.runId);
-      onComplete?.(handle.runId, { ok: false, error: runErrorText(err) });
-    },
-  );
+  register(handle, ctx);
   return {
     runId: handle.runId,
     forkedFrom: fromRunId,
