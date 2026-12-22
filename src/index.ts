@@ -58,10 +58,12 @@ export type {
   InspectedNodeInput,
   InspectOptions,
   InspectReport,
+  RunFailure,
   RunOverviewItem,
+  RunSummary,
   UpstreamSummary,
 } from './inspect.js';
-export { formatInspectMarkdown, inspectRun, selectRows } from './inspect.js';
+export { formatInspectMarkdown, inspectRun, selectRows, summarizeRun } from './inspect.js';
 export type {
   CloseResult,
   GcOptions,

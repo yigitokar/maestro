@@ -17,6 +17,7 @@ import { hashCall, Journal, makeKey, readEntries } from './journal.js';
 import { BOARD_INSTRUCTIONS, checkBoard } from './message-board.js';
 import { prepareReplaySeed, type ReplaySeed, type ReplaySpec, writeReplaySeed } from './replay.js';
 import { RunContext } from './run-context.js';
+import { errorText, locateRunError, runErrorText } from './run-error.js';
 import { acquireRunWriter } from './run-writer.js';
 import { AnthropicRunner } from './runner.js';
 import {
@@ -238,6 +239,8 @@ export function run(opts: RunOptions): RunHandle {
   let runner: AgentRunner | undefined;
   const model = opts.model ?? DEFAULT_MODEL;
   const warnedBoards = new Set<string>();
+  /** The files whose stack frames say where in the workflow an error came from. */
+  const scriptFiles = new Set<string>([path.join(runDir, 'script.js')]);
   const startedAt = Date.now();
   const warnUnknownMetaKeys = (meta: WorkflowMeta, group?: string): void => {
     const extra = unknownMetaKeys(meta);
@@ -323,6 +326,8 @@ export function run(opts: RunOptions): RunHandle {
     const writer = a.tools.some((t) => t.write);
     const isolated = o.isolation === 'worktree';
     const base = { runId, ...call };
+    const name = o.label ?? key;
+    let runnerLog: string | undefined;
     const { control, signal, abortText, board } = ctx.register(call, lease.signal);
     if (board) a.tools.push(...board.tools);
     emit({ type: 'agent_start', ...base });
@@ -389,7 +394,10 @@ export function run(opts: RunOptions): RunHandle {
                 control.usage(u);
                 lease.report(finite(u.output_tokens));
               },
-              log: (m) => emitLog(m, frame.group),
+              log: (m) => {
+                runnerLog = m;
+                emitLog(`agent ${name}: ${m}`, frame.group, { agentId: id });
+              },
               onProgress: (progress) => control.progress(progress),
               registerMessageHandler: (handler) => control.register(handler),
             });
@@ -410,7 +418,6 @@ export function run(opts: RunOptions): RunHandle {
             if (e instanceof MegaswarmError && isFatalScriptError(e)) configurationError = e;
             status = 'null';
             error = errorText(e);
-            emitLog(`agent ${o.label ?? key} failed: ${error}`, frame.group);
           }
         }
       }
@@ -437,6 +444,10 @@ export function run(opts: RunOptions): RunHandle {
         lease.release(status === 'ok');
       }
     }
+
+    // The journal is not where people look first. Runners that log their own reason are not repeated.
+    if (status === 'null' && error !== undefined && error !== runnerLog)
+      emitLog(`agent ${name} failed: ${error}`, frame.group, { agentId: id });
 
     const usage = res?.usage ?? turnUsage;
     // What the runner says it sent; a runner-level override makes it differ from the requested model.
@@ -482,7 +493,7 @@ export function run(opts: RunOptions): RunHandle {
       await journal!.append(entry);
     } catch (e) {
       // Not an agent-level failure: the run fails loudly instead of continuing half-recorded.
-      emitLog(`agent ${o.label ?? key} not journaled, the run fails: ${errorText(e)}`, frame.group);
+      emitLog(`agent ${name} not journaled, the run fails: ${errorText(e)}`, frame.group);
       // The tokens were spent although the row is lost, so the event still says on which model.
       emit(
         withDefined({ type: 'agent_end', ...base, status: 'null', cached: false, usage, model: sentModel }),
@@ -552,11 +563,12 @@ export function run(opts: RunOptions): RunHandle {
       budget: budget!.view(),
       checkItems: (count, where) => scheduler!.checkItems(count, where),
       // spec Seviye 1: the script hears how many items dropped; Seviye 4 "No silent caps".
-      onSwallowed: (where, index, err) =>
-        emitLog(
-          `${where} ${where === 'parallel' ? 'slot' : 'item'} ${index} null: ${errorText(err)}`,
-          frame.group,
-        ),
+      onSwallowed: (where, index, err) => {
+        const error = errorText(err);
+        emitLog(`${where} ${where === 'parallel' ? 'slot' : 'item'} ${index} null: ${error}`, frame.group, {
+          dropped: { where, index, error },
+        });
+      },
     };
   }
 
@@ -581,6 +593,7 @@ export function run(opts: RunOptions): RunHandle {
       );
     }
     const child: Frame = { depth: 1, group: parsed.meta.name };
+    scriptFiles.add(file);
     return runScript(parsed, wfArgs, hooksFor(child), { filename: file });
   }
 
@@ -801,7 +814,7 @@ export function run(opts: RunOptions): RunHandle {
     try {
       const outcome: PersistedOutcome = ok
         ? { ok: true, result: copyValue(v) }
-        : { ok: false, error: errorText(v) };
+        : { ok: false, error: runErrorText(v) };
       await writeFile(tmpPath, `${JSON.stringify(outcome, null, 2)}\n`);
       await rename(tmpPath, finalPath);
     } catch {
@@ -814,7 +827,8 @@ export function run(opts: RunOptions): RunHandle {
       ok = false;
       v = failure;
     }
-    eventLog.record(withDefined({ type: 'run_end' as const, ok, error: ok ? undefined : errorText(v) }));
+    if (!ok) locateRunError(v, scriptFiles);
+    eventLog.record(withDefined({ type: 'run_end' as const, ok, error: ok ? undefined : runErrorText(v) }));
     // Settle once outcome.json and events.jsonl are on disk: a resume or reader right after sees both.
     await Promise.all([writeOutcome(ok, v), eventLog.close()]);
     try {
@@ -892,11 +906,6 @@ function cacheLine(u: Usage): string {
 
 function finite(n: unknown): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
-}
-
-function errorText(e: unknown): string {
-  const m = (e as { message?: unknown } | null)?.message;
-  return typeof m === 'string' ? m : String(e);
 }
 
 /** Drops undefined properties so events and rows carry only the fields that apply. */

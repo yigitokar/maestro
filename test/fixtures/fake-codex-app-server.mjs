@@ -53,7 +53,10 @@ function finish() {
       id: 'turn-1',
       status: scenario.status ?? 'completed',
       items: [],
-      ...(scenario.error ? { error: { message: scenario.error } } : {}),
+      // `codexErrorInfo` as in `codex app-server generate-json-schema` (codex-cli 0.167.0).
+      ...(scenario.error
+        ? { error: { message: scenario.error, codexErrorInfo: scenario.errorInfo ?? null } }
+        : {}),
     },
   });
 }

@@ -7,6 +7,7 @@ import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import { loadCustomTools } from './custom-tools.js';
 import { prepareReplaySeed } from './replay.js';
+import { errorText, runErrorText } from './run-error.js';
 import { parseScript } from './runtime.js';
 import { resolveStateDir } from './state-dir.js';
 import type { AgentMessageReceipt, LiveAgentStatus, ToolDef } from './types.js';
@@ -172,12 +173,6 @@ function present(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0;
 }
 
-function errorText(err: unknown): string {
-  if (err && typeof err === 'object' && 'message' in err)
-    return String((err as { message: unknown }).message);
-  return String(err);
-}
-
 /**
  * Starts the run and returns at once with its runId; the run continues in the background and
  * `ctx.onComplete` receives the outcome. Invalid input, a missing or impure meta block and syntax
@@ -285,7 +280,7 @@ export async function handleWorkflowToolCall(
     },
     (err) => {
       liveRuns.delete(handle.runId);
-      onComplete?.(handle.runId, { ok: false, error: errorText(err) });
+      onComplete?.(handle.runId, { ok: false, error: runErrorText(err) });
     },
   );
   return { runId: handle.runId, scriptPath: path.join(handle.runDir, 'script.js'), status: 'started' };
@@ -387,7 +382,7 @@ export async function handleWorkflowReplayCall(
     },
     (err) => {
       liveRuns.delete(handle.runId);
-      onComplete?.(handle.runId, { ok: false, error: errorText(err) });
+      onComplete?.(handle.runId, { ok: false, error: runErrorText(err) });
     },
   );
   return {

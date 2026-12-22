@@ -250,6 +250,13 @@ export interface WorkflowMeta {
   whenToUse?: string;
 }
 
+/** A parallel()/pipeline() slot that is null because its code threw, not because an agent returned null. */
+export interface DroppedSlot {
+  where: 'parallel' | 'pipeline';
+  index: number;
+  error: string;
+}
+
 /** Observability events (spec 3.7). */
 export type WorkflowEvent =
   | (BoardActivity & { runId: string; board: string })
@@ -285,7 +292,16 @@ export type WorkflowEvent =
       model?: string | null;
     }
   | { type: 'phase'; runId: string; title: string; group?: string }
-  | { type: 'log'; runId: string; message: string; group?: string }
+  | {
+      type: 'log';
+      runId: string;
+      message: string;
+      group?: string;
+      /** The agent this line is about: a diagnostic of its runner, or why it failed. */
+      agentId?: number;
+      /** Set when code in a parallel()/pipeline() slot threw and the slot became null. */
+      dropped?: DroppedSlot;
+    }
   | { type: 'budget_tick'; runId: string; spent: number; total: number | null; remaining: number };
 
 /** Hard limits from the spec. */

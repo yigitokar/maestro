@@ -7,6 +7,7 @@ import { Occurrences } from './journal.js';
 import { MessageBoard } from './message-board.js';
 import {
   type AgentMessageReceipt,
+  type DroppedSlot,
   type LiveAgentStatus,
   MegaswarmError,
   type Usage,
@@ -61,8 +62,12 @@ export class RunContext {
     }
   };
 
-  readonly log = (message: string, group?: string): void => {
-    this.emit({ type: 'log', runId: this.runId, message, ...(group !== undefined && { group }) });
+  readonly log = (
+    message: string,
+    group?: string,
+    about?: { agentId: number } | { dropped: DroppedSlot },
+  ): void => {
+    this.emit({ type: 'log', runId: this.runId, message, ...(group !== undefined && { group }), ...about });
   };
 
   /** Allocate an id only after admission. Cache hits get ids even though they write no journal row. */

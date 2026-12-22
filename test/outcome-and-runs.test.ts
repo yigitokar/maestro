@@ -64,7 +64,10 @@ return { recovered: x };`,
       args: { fail: shouldFail },
     });
     await expect(failRun.promise).rejects.toThrow('boom-after-agent');
-    expect(await readOutcome(failRun.runDir)).toEqual({ ok: false, error: 'boom-after-agent' });
+    expect(await readOutcome(failRun.runDir)).toEqual({
+      ok: false,
+      error: expect.stringMatching(/^boom-after-agent \(at script\.js:\d+:\d+\)$/),
+    });
 
     shouldFail = false;
     const resumed = run({
@@ -107,9 +110,11 @@ return { answer: v };`,
       name: 'WorkflowResult',
       arguments: { runId, wait: true },
     });
-    expect(JSON.parse((settled.content as any)[0].text)).toEqual({
+    const inMemory = JSON.parse((settled.content as any)[0].text);
+    expect(inMemory).toEqual({
       runId,
       status: 'done',
+      stats: expect.objectContaining({ totalAgents: 1, ok: 1, null: 0, skipped: 0, droppedSlots: 0 }),
       result: { answer: 'session1-value' },
     });
     await client1.close();
@@ -134,11 +139,7 @@ return { answer: v };`,
         arguments: { runId },
       });
       expect(fromDisk.isError).toBeFalsy();
-      expect(JSON.parse((fromDisk.content as any)[0].text)).toEqual({
-        runId,
-        status: 'done',
-        result: { answer: 'session1-value' },
-      });
+      expect(JSON.parse((fromDisk.content as any)[0].text)).toEqual(inMemory);
     } finally {
       await client2.close();
       await server2.close();

@@ -175,7 +175,10 @@ export function executeCodexAppServer(opts: Options): Promise<{
       try {
         process.kill(-child.pid, signal);
       } catch (error) {
-        if (!quiet && object(error)?.code !== 'ESRCH') failure ??= error as Error;
+        // macOS answers EPERM for a group that has exited but is not reaped yet. The turn is over by
+        // then, and its own outcome must stand.
+        const code = object(error)?.code;
+        if (!quiet && code !== 'ESRCH' && code !== 'EPERM') failure ??= error as Error;
       }
     }
 
