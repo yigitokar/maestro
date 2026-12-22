@@ -17,11 +17,19 @@ import {
   SUBMIT_REMINDER_MESSAGE,
   SUBMIT_RESULT_TOOL_NAME,
   SUBMIT_SYSTEM_INSTRUCTION,
-  sleep,
   stripSyntheticNulls,
   toStrictToolInputSchema,
   validateValue,
 } from './runner.js';
+import {
+  CUT_OFF_MESSAGE,
+  MAX_RETRIES,
+  MAX_RETRY_MS,
+  Retries,
+  retryAfterMs,
+  wrapUpMessage,
+  wrapUpTurns,
+} from './sdk-loop.js';
 import {
   type AgentRunner,
   type JSONSchema,
@@ -43,9 +51,11 @@ export interface OpenAIRunnerOptions {
   maxTurns?: number;
   /** max_output_tokens of one request. */
   maxTokens?: number;
-  /** First wait before retrying a 429, 5xx or connection error; doubles on each retry. */
+  /** The first wait before a failed request is sent again. Default 5 seconds; it doubles from there. */
   retryDelayMs?: number;
-  /** Retries of one request after a transient error (default 2). */
+  /** How long a request that keeps failing for a passing reason is tried again. Default 3 minutes. */
+  maxRetryMs?: number;
+  /** The most retries of one request within that time. Default 8. */
   maxRetries?: number;
   /** Default 'submit-tool', as for GatewayRunner. */
   structuredMode?: StructuredMode;
@@ -77,6 +87,7 @@ class OpenAIAPIError extends Error {
     readonly status: number | undefined,
     message: string,
     readonly code?: string,
+    readonly retryAfter?: number,
   ) {
     super(message);
   }
@@ -126,6 +137,8 @@ function isAbort(e: unknown, signal: AbortSignal): boolean {
 function isTransient(e: unknown): boolean {
   if (e instanceof OpenAIAPIError) {
     if (e.code === 'insufficient_quota') return false;
+    // A response that failed after it was accepted has no HTTP status.
+    if (e.code === 'server_error' || e.code === 'rate_limit_exceeded') return true;
     return e.status === 429 || (e.status !== undefined && e.status >= 500);
   }
   return e instanceof TypeError;
@@ -160,9 +173,10 @@ function parseStructured(schema: JSONSchema, text: string): { value: unknown } |
 export class OpenAIRunner implements AgentRunner {
   readonly maxTurns: number;
   readonly maxTokens: number;
-  /** Largest max_output_tokens of any single request: the raised stage-2 retry. */
+  /** Largest max_output_tokens of any single request: the one after a reply that was cut off. */
   readonly maxRequestTokens: number;
   readonly retryDelayMs: number;
+  readonly maxRetryMs: number;
   readonly maxRetries: number;
   readonly structuredMode: StructuredMode;
   readonly baseURL: string;
@@ -180,7 +194,8 @@ export class OpenAIRunner implements AgentRunner {
       Math.min(2 * this.maxTokens, LIMITS.maxTokensPerTurnRaised),
     );
     this.retryDelayMs = opts.retryDelayMs ?? 5_000;
-    this.maxRetries = opts.maxRetries ?? 2;
+    this.maxRetryMs = opts.maxRetryMs ?? MAX_RETRY_MS;
+    this.maxRetries = opts.maxRetries ?? MAX_RETRIES;
     this.structuredMode = opts.structuredMode ?? 'submit-tool';
   }
 
@@ -203,6 +218,7 @@ export class OpenAIRunner implements AgentRunner {
     const redact = (text: string) => (this.#apiKey ? text.replaceAll(this.#apiKey, '[REDACTED]') : text);
     const r: RunRequest = { ...req, model, log: (message) => req.log(redact(message)) };
     const st = new RunState(r);
+    const retries = new Retries(r, this);
     let inbox: LiveMessages | undefined;
     let result: RunResult;
     try {
@@ -214,11 +230,11 @@ export class OpenAIRunner implements AgentRunner {
         );
       }
       inbox = new LiveMessages(r);
-      result = await this.#run(r, st, writers.length > 0, inbox);
+      result = await this.#run(r, st, writers.length > 0, inbox, retries);
     } catch (e) {
       result = isAbort(e, req.signal)
         ? st.done(null, 'skipped', { error: 'aborted' })
-        : st.fail(errorText(e));
+        : st.fail(errorText(e) + retries.note);
     } finally {
       inbox?.close();
     }
@@ -226,7 +242,13 @@ export class OpenAIRunner implements AgentRunner {
     return result;
   }
 
-  async #run(req: RunRequest, st: RunState, hasWriters: boolean, inbox: LiveMessages): Promise<RunResult> {
+  async #run(
+    req: RunRequest,
+    st: RunState,
+    hasWriters: boolean,
+    inbox: LiveMessages,
+    retries: Retries,
+  ): Promise<RunResult> {
     const ctx: ToolContext = { cwd: req.cwd, signal: req.signal };
     const schema = req.schema;
     const mode: StructuredMode = schema ? this.structuredMode : 'two-stage';
@@ -328,10 +350,13 @@ export class OpenAIRunner implements AgentRunner {
     // Even an empty prefix requires an uninterrupted continuation after the output limit.
     let carry: string | undefined;
     let lastText = '';
+    /** The last reply was cut off. One continuation follows, with a higher limit; any whole reply ends this. */
     let continued = false;
     let submitReminded = false;
     let submitted: { value: unknown } | undefined;
     let stillCalling = false;
+    let wrappedUp = false;
+    const finishing = { writer: hasWriters, submit: submitMode };
 
     for (;;) {
       if (inbox.appendTo(input)) {
@@ -340,21 +365,25 @@ export class OpenAIRunner implements AgentRunner {
         submitReminded = false;
       }
       if (submitted !== undefined) return st.done(submitted.value, 'ok');
-      if (st.turns >= this.maxTurns) {
-        return st.fail(
-          stillCalling
-            ? `turn cap: agent still calling tools after ${this.maxTurns} turns`
-            : `turn cap: ${this.maxTurns} turns used`,
-        );
+      const left = this.maxTurns - st.turns;
+      if (left <= 0) {
+        return stillCalling
+          ? st.fail(`turn cap: agent still calling tools after ${this.maxTurns} turns`)
+          : st.fail(`turn cap: ${this.maxTurns} turns used`, carry);
       }
       req.onProgress?.({ activity: 'model', summary: 'Waiting for model response', turns: st.turns });
       const notice = carry === undefined && !submitReminded ? req.boardNotices?.take() : undefined;
       if (notice) input.push({ role: 'user', content: notice });
-      const res = await this.#create(req, {
+      if (stillCalling && !wrappedUp && left <= wrapUpTurns(finishing)) {
+        wrappedUp = true;
+        req.log(`turn cap: ${left} of ${this.maxTurns} turns left, asking for the answer with what there is`);
+        input.push({ role: 'user', content: wrapUpMessage(left, finishing) });
+      }
+      const res = await this.#create(req, retries, {
         ...base,
         ...stage1Format,
         input,
-        max_output_tokens: this.maxTokens,
+        max_output_tokens: continued ? this.maxRequestTokens : this.maxTokens,
       });
       st.turn(toUsage(res.usage));
       const output = res.output ?? [];
@@ -368,17 +397,23 @@ export class OpenAIRunner implements AgentRunner {
       if (said !== '') st.finalText = lastText;
 
       if (res.status === 'incomplete' && res.incomplete_details?.reason === 'max_output_tokens') {
-        if (continued) return st.fail('max_tokens reached again after one continuation');
+        if (continued) return st.fail('max_tokens reached again after one continuation', lastText);
         continued = true;
         carry = lastText;
         stillCalling = false;
-        // A cut-off function call has no output; drop it so the transcript stays valid.
-        input.push(...output.filter((i) => i.type !== 'function_call'), {
+        // A cut-off function call has no output, and reasoning may not stand without the item it led to:
+        // drop both, so that the transcript stays valid.
+        const kept = output.filter((i) => i.type !== 'function_call');
+        const cutTool = kept.length < output.length;
+        while (kept.at(-1)?.type === 'reasoning') kept.pop();
+        req.log(`reply cut off by max_tokens; continuing with max_tokens ${this.maxRequestTokens}`);
+        input.push(...kept, {
           role: 'user',
-          content: CONTINUE_MESSAGE,
+          content: cutTool || said.trim() === '' ? CUT_OFF_MESSAGE : CONTINUE_MESSAGE,
         });
         continue;
       }
+      continued = false;
       input.push(...output);
 
       const calls = functionCalls(output);
@@ -433,7 +468,7 @@ export class OpenAIRunner implements AgentRunner {
     for (let attempt = startAttempt; attempt <= 2; attempt++) {
       req.onProgress?.({ activity: 'model', summary: 'Formatting structured result', turns: st.turns });
       inbox.appendTo(parseInput);
-      const res = await this.#create(req, {
+      const res = await this.#create(req, retries, {
         ...base,
         // The history may hold function calls, so the tools stay listed, but none may be called now.
         ...(tools.length > 0 ? { tool_choice: 'none' } : {}),
@@ -466,8 +501,9 @@ export class OpenAIRunner implements AgentRunner {
   }
 
   /** POST /responses with retries for transient errors; a failed response is an error. */
-  async #create(req: RunRequest, body: Record<string, unknown>): Promise<ResponseBody> {
-    for (let attempt = 0; ; attempt++) {
+  async #create(req: RunRequest, retries: Retries, body: Record<string, unknown>): Promise<ResponseBody> {
+    retries.reset();
+    for (;;) {
       if (req.signal.aborted) throw new Aborted();
       const payload = this.#noEncryptedReasoning
         ? body
@@ -485,13 +521,11 @@ export class OpenAIRunner implements AgentRunner {
           // Models without reasoning may refuse the include; they have no reasoning items to pass back.
           this.#noEncryptedReasoning = true;
           req.log(`${errorText(e)}; retrying without reasoning.encrypted_content`);
-          attempt--;
           continue;
         }
-        if (!isTransient(e) || attempt >= this.maxRetries) throw e;
-        const delay = this.retryDelayMs * 2 ** attempt;
-        req.log(`${errorText(e)}; retrying in ${delay} ms`);
-        await sleep(delay, req.signal);
+        if (!isTransient(e)) throw e;
+        const retryAfter = e instanceof OpenAIAPIError ? e.retryAfter : undefined;
+        if (!(await retries.wait(errorText(e), retryAfter))) throw e;
       }
     }
   }
@@ -515,11 +549,13 @@ export class OpenAIRunner implements AgentRunner {
         res.status,
         json?.error?.message ?? (text.slice(0, 500) || res.statusText),
         json?.error?.code,
+        retryAfterMs(res.headers),
       );
     }
     if (!json || typeof json !== 'object') throw new OpenAIAPIError(res.status, 'response body was not JSON');
     if (json.status === 'failed') {
-      throw new OpenAIAPIError(undefined, `response failed: ${json.error?.message ?? 'unknown error'}`);
+      const { message, code } = json.error ?? {};
+      throw new OpenAIAPIError(undefined, `response failed: ${message ?? 'unknown error'}`, code);
     }
     return json;
   }

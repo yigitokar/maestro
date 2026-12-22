@@ -23,6 +23,13 @@ const execFileAsync = promisify(execFile);
 export const CONTINUE_MESSAGE =
   'Continue: your previous reply was cut off by the output limit. Continue exactly where you ' +
   'stopped, without repeating what you already wrote.';
+/**
+ * After a reply that was cut off before it had any text or in the middle of a tool call. The call is no longer
+ * in the transcript, and current models do not even report it, so the agent has to be told.
+ */
+export const CUT_OFF_MESSAGE =
+  'Your previous reply was cut off by the output limit before it was usable; if it was calling a tool, ' +
+  'that call was not run. Keep your reasoning short now, and split long tool input into several smaller calls.';
 export const SCHEMA_MESSAGE = 'Return your findings in the required schema.';
 
 /** Sent once when an isolated writer ends its turn with uncommitted changes in the worktree. */
@@ -36,6 +43,23 @@ export const SUBMIT_RESULT_TOOL_NAME = '__megaswarm_submit_result';
 
 export const SUBMIT_SYSTEM_INSTRUCTION = `When you have your final answer, call \`${SUBMIT_RESULT_TOOL_NAME}\` with an input matching its schema.`;
 export const SUBMIT_REMINDER_MESSAGE = `Call \`${SUBMIT_RESULT_TOOL_NAME}\` now with your final structured findings.`;
+
+/**
+ * Sent once, shortly before the turn cap: an agent that is still calling tools there ends as null, and
+ * everything it found is lost. A commit takes a turn of its own, and so may correcting a submission.
+ */
+export function wrapUpTurns(opts: { writer: boolean; submit: boolean }): number {
+  return opts.writer ? 3 : opts.submit ? 2 : 1;
+}
+
+export function wrapUpMessage(left: number, opts: { writer: boolean; submit: boolean }): string {
+  return (
+    `${left === 1 ? 'This is your last turn.' : `You have ${left} turns left.`} Do not start anything new. ` +
+    (opts.writer ? 'Commit your finished work with `git_commit` first. ' : '') +
+    (opts.submit ? `Call \`${SUBMIT_RESULT_TOOL_NAME}\` now` : 'Give your final answer now') +
+    ' with what you have. If something is missing, say so there.'
+  );
+}
 
 /**
  * How an SDK runner obtains a schema-validated result:
@@ -103,9 +127,10 @@ export class RunState {
     return call;
   }
 
-  fail(error: string): RunResult {
+  /** `raw` is an answer that cannot be used, kept in the journal for whoever looks. */
+  fail(error: string, raw = ''): RunResult {
     this.req.log(error);
-    return this.done(null, 'null', { error });
+    return this.done(null, 'null', raw === '' ? { error } : { error, raw });
   }
 }
 
@@ -184,6 +209,73 @@ export function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** `retry-after-ms`, or `retry-after` in seconds or as a date; undefined when the server names no time. */
+export function retryAfterMs(headers: { get(name: string): string | null } | undefined): number | undefined {
+  const ms = Number.parseFloat(headers?.get('retry-after-ms') ?? '');
+  if (ms > 0) return ms;
+  const value = headers?.get('retry-after') ?? '';
+  const seconds = Number(value);
+  const wait =
+    value.trim() !== '' && !Number.isNaN(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
+  return wait > 0 ? wait : undefined;
+}
+
+export interface RetryPolicy {
+  /** The first wait. Every further one is twice as long, up to a minute. */
+  retryDelayMs: number;
+  /** How long after its first failure a request is still tried again. */
+  maxRetryMs: number;
+  maxRetries?: number;
+}
+
+/** An overload usually passes within minutes. The agent keeps its concurrency slot, so this has an end. */
+export const MAX_RETRY_MS = 180_000;
+export const MAX_RETRIES = 8;
+const MAX_RETRY_WAIT_MS = 60_000;
+
+/** The waits between tries of one request that fails for a passing reason (429, 5xx, no connection). */
+export class Retries {
+  private count = 0;
+  private startedAt = 0;
+
+  constructor(
+    private readonly req: Pick<RunRequest, 'log' | 'onProgress' | 'signal'>,
+    private readonly policy: RetryPolicy,
+  ) {}
+
+  /** A request went through, so the next failure is a new one. */
+  reset(): void {
+    this.count = 0;
+  }
+
+  /** What to add to the error of a request that was given up: '' when it was never tried again. */
+  get note(): string {
+    if (this.count === 0) return '';
+    const seconds = Math.round((Date.now() - this.startedAt) / 1000);
+    return ` (gave up after ${this.count} ${this.count === 1 ? 'retry' : 'retries'} in ${seconds} s)`;
+  }
+
+  /** Waits for the next try. False: no more tries. */
+  async wait(error: string, retryAfter: number | undefined): Promise<boolean> {
+    if (this.count === 0) this.startedAt = Date.now();
+    const left = this.startedAt + this.policy.maxRetryMs - Date.now();
+    if (this.count >= (this.policy.maxRetries ?? MAX_RETRIES) || left <= 0) return false;
+    // Jitter: agents stopped by the same overload must not all come back at the same moment.
+    const step = Math.min(this.policy.retryDelayMs * 2 ** this.count, MAX_RETRY_WAIT_MS);
+    const delay = Math.round(Math.min(Math.max(step * (0.5 + Math.random() / 2), retryAfter ?? 0), left));
+    this.count++;
+    this.req.log(`${error}; retrying in ${delay} ms`);
+    // Without the error: it may quote credentials, and only the log is redacted.
+    this.req.onProgress?.({
+      activity: 'status',
+      summary: `Request failed, retrying in ${Math.ceil(delay / 1000)} s`,
+    });
+    await sleep(delay, this.req.signal);
+    this.req.onProgress?.({ activity: 'model', summary: 'Waiting for model response' });
+    return true;
+  }
+}
+
 export async function hasUncommittedChanges(
   cwd: string,
   signal: AbortSignal,
@@ -211,11 +303,10 @@ export function sdkRequestLimit(maxTokens: number): number {
   return Math.max(maxTokens, Math.min(2 * maxTokens, LIMITS.maxTokensPerTurnRaised));
 }
 
-interface SdkLimits {
+interface SdkLimits extends RetryPolicy {
   maxTurns: number;
   maxTokens: number;
   maxRequestTokens: number;
-  retryDelayMs: number;
   structuredMode: StructuredMode;
 }
 
@@ -224,13 +315,17 @@ interface SdkTurn {
   stop: string;
   truncated?: boolean;
   tools?: boolean;
+  /** A tool call was cut off with the reply and left out of the transcript. */
+  cutTool?: boolean;
+  /** The provider could not hold the output to a schema. The reply is not in the transcript; ask again. */
+  discarded?: boolean;
   failure?: { error: string; message: string };
 }
 
 export interface SdkSession {
   append(text: string): void;
-  /** Run native SDK turns until completion, a tool boundary, or the remaining cap. */
-  respond(remaining: number): Promise<SdkTurn>;
+  /** Run native SDK turns until completion, a tool boundary, or `turns` of them. */
+  respond(turns: number, maxTokens: number): Promise<SdkTurn>;
   /** Only read the stage-one transcript. Nothing generated here is appended to it. */
   format(
     maxTokens: number,
@@ -259,6 +354,8 @@ interface Provider {
   gitTimeout?: number;
   isAbortError(e: unknown, signal: AbortSignal): boolean;
   isTransient(e: unknown): boolean;
+  /** How long the server asked to wait, in ms. */
+  retryAfter?(e: unknown): number | undefined;
   errorText(e: unknown): string;
   open(context: SdkContext): SdkSession;
 }
@@ -296,15 +393,16 @@ export async function runSdkAgent(
     );
   }
   const st = new RunState(req);
+  const retries = new Retries(req, limits);
   let inbox: LiveMessages | undefined;
   try {
     if (req.signal.aborted) throw new Aborted();
     checkPdfInputs(req.pdfs, provider.supportsPdf);
     inbox = new LiveMessages(req);
-    return await runLoop(req, limits, provider, st, inbox, writers.length > 0);
+    return await runLoop(req, limits, provider, st, inbox, retries, writers.length > 0);
   } catch (e) {
     if (provider.isAbortError(e, req.signal)) return st.done(null, 'skipped', { error: 'aborted' });
-    return st.fail(provider.errorText(e));
+    return st.fail(provider.errorText(e) + retries.note);
   } finally {
     inbox?.close();
   }
@@ -346,14 +444,19 @@ async function runLoop(
   provider: Provider,
   st: RunState,
   inbox: LiveMessages,
+  retries: Retries,
   hasWriters: boolean,
 ): Promise<RunResult> {
-  const { maxTurns, retryDelayMs } = limits;
+  const { maxTurns } = limits;
   const { schema, signal, cwd } = req;
   const mode = schema ? limits.structuredMode : 'two-stage';
   // An empty prefix still means we owe the model a continuation, even before the first token.
   let carry: string | undefined;
+  /** The last reply was cut off. One continuation follows, with a higher limit; any whole reply ends this. */
   let continued = false;
+  let discarded = false;
+  let inTools = false;
+  let wrappedUp = false;
   let commitReminded = false;
   let submitReminded = false;
   let submitted: { value: unknown } | undefined;
@@ -407,19 +510,21 @@ async function runLoop(
   // Each successful SDK turn resets the retry allowance. The SDK may advance several turns per
   // respond() and has already appended completed tool calls to its local history on failure.
   async function request<T>(stage: 'tools' | 'format', send: () => Promise<T>): Promise<T> {
-    let retriedAt = -1;
+    let failedAt = -1;
     for (;;) {
       if (signal.aborted) throw new Aborted();
       try {
-        return await send();
+        const reply = await send();
+        retries.reset();
+        return reply;
       } catch (failure) {
         if (!(failure instanceof RequestFailure)) throw failure;
         const e = failure.cause;
+        if (st.turns !== failedAt) retries.reset();
+        failedAt = st.turns;
         if (stage === 'tools' && st.turns >= maxTurns) throw e;
-        if (st.turns === retriedAt || provider.isAbortError(e, signal) || !provider.isTransient(e)) throw e;
-        retriedAt = st.turns;
-        req.log(`${provider.errorText(e)}; retrying once in ${retryDelayMs} ms`);
-        await sleep(retryDelayMs, signal);
+        if (provider.isAbortError(e, signal) || !provider.isTransient(e)) throw e;
+        if (!(await retries.wait(provider.errorText(e), provider.retryAfter?.(e)))) throw e;
       }
     }
   }
@@ -430,6 +535,8 @@ async function runLoop(
     req.log(error);
     return st.done(null, 'null', { raw, error });
   };
+  const finishing = { writer: hasWriters, submit: mode === 'submit-tool' };
+  const reserved = wrapUpTurns(finishing);
   while (st.turns < maxTurns) {
     waiting();
     const reply = await request('tools', () => {
@@ -441,20 +548,39 @@ async function runLoop(
       // Leave the hint unread while the model owes a continuation or a structured submission.
       const notice = carry === undefined && !submitReminded ? req.boardNotices?.take() : undefined;
       if (notice) session.append(notice);
-      return session.respond(maxTurns - st.turns);
+      const left = maxTurns - st.turns;
+      if (inTools && !wrappedUp && left <= reserved) {
+        wrappedUp = true;
+        req.log(`turn cap: ${left} of ${maxTurns} turns left, asking for the answer with what there is`);
+        session.append(wrapUpMessage(left, finishing));
+      }
+      // The raised limit is for the one reply that needs it.
+      if (continued) return session.respond(1, limits.maxRequestTokens);
+      return session.respond(left > reserved ? left - reserved : left, limits.maxTokens);
     });
     if (signal.aborted) throw new Aborted();
-    if (reply.failure) return st.fail(reply.failure.message);
-    if (reply.tools) {
+    if (reply.failure) return st.fail(reply.failure.message, (carry ?? '') + reply.text);
+    if (reply.discarded) {
+      if (discarded) return st.fail(`the reply did not match a tool's schema, twice (${reply.stop})`);
+      discarded = true;
+      req.log(`the reply did not match a tool's schema (${reply.stop}); asking again`);
+      continue;
+    }
+    discarded = false;
+    inTools = reply.tools === true;
+    const cutAgain = continued;
+    continued = !inTools && reply.truncated === true;
+    if (inTools) {
       if (submitted && !inbox.hasPending) return st.done(submitted.value, 'ok');
       if (st.turns >= maxTurns) return st.fail(`turn cap: agent still calling tools after ${maxTurns} turns`);
       continue;
     }
-    if (reply.truncated) {
-      if (continued) return st.fail('max_tokens reached again after one continuation');
-      continued = true;
+    if (continued) {
+      if (cutAgain)
+        return st.fail('max_tokens reached again after one continuation', (carry ?? '') + reply.text);
       carry = reply.text;
-      session.append(CONTINUE_MESSAGE);
+      req.log(`reply cut off by max_tokens; continuing with max_tokens ${limits.maxRequestTokens}`);
+      session.append(reply.cutTool || reply.text.trim() === '' ? CUT_OFF_MESSAGE : CONTINUE_MESSAGE);
       continue;
     }
     if (inbox.hasPending && st.turns < maxTurns) continue;
@@ -508,5 +634,5 @@ async function runLoop(
       }
     }
   }
-  return st.fail(cap);
+  return st.fail(cap, carry);
 }

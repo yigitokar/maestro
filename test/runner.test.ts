@@ -113,7 +113,7 @@ function makeReq(overrides: Partial<RunRequest> = {}) {
   return { req, usages, logs };
 }
 
-const runnerFor = (client: Anthropic, opts: { maxTurns?: number } = {}) =>
+const runnerFor = (client: Anthropic, opts: { maxTurns?: number; maxRetryMs?: number } = {}) =>
   new AnthropicRunner({ client, retryDelayMs: 0, ...opts });
 
 const lastMessage = (body: any) => body.messages[body.messages.length - 1];
@@ -318,15 +318,18 @@ describe('AnthropicRunner: tool loop', () => {
     expect(logs.join('\n')).toContain('429');
   });
 
-  it('429 twice → null after one runner-level retry', async () => {
+  it('maxRetryMs: 0 → null on the first transient error', async () => {
     const { client, bodies } = scripted([
       apiError(429, 'rate_limit_error', 'slow down'),
-      apiError(529, 'overloaded_error', 'overloaded'),
       reply([text('ok')], 'end_turn'),
     ]);
-    const res = await runnerFor(client).run(makeReq().req);
-    expect(res).toMatchObject({ result: null, status: 'null' });
-    expect(bodies).toHaveLength(2);
+    const res = await runnerFor(client, { maxRetryMs: 0 }).run(makeReq().req);
+    expect(res).toMatchObject({
+      result: null,
+      status: 'null',
+      error: expect.stringMatching(/^API error 429/),
+    });
+    expect(bodies).toHaveLength(1);
   });
 
   it('retry mid-loop continues from the transcript without re-running finished tools', async () => {
@@ -791,7 +794,7 @@ describe('AnthropicRunner: default client keeps the SDK retries (spec 3.2 Hata h
     vi.unstubAllGlobals();
   });
 
-  it('persistent 529: 3 SDK attempts × 2 runner tries = 6 requests, then null', async () => {
+  it('persistent 529: 3 SDK attempts in each of 9 runner tries, then null', async () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-dummy');
     vi.stubEnv('ANTHROPIC_AUTH_TOKEN', undefined);
     // Never reach Anthropic, even if the fetch stub were bypassed.
@@ -813,9 +816,10 @@ describe('AnthropicRunner: default client keeps the SDK retries (spec 3.2 Hata h
     const { req, logs } = makeReq();
     const res = await runner.run(req);
     expect(res).toMatchObject({ result: null, status: 'null' });
-    expect(urls).toHaveLength(6);
+    expect(urls).toHaveLength(27);
     expect(urls.every((u) => u.startsWith('http://127.0.0.1:9/'))).toBe(true);
-    expect(logs.join('\n')).toMatch(/529.*retrying once/);
+    expect(logs.filter((line) => /529.*retrying in 1 ms/.test(line))).toHaveLength(8);
+    expect(res.error).toMatch(/^API error 529: .*gave up after 8 retries in 0 s\)$/);
   });
 });
 

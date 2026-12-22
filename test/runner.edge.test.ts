@@ -185,13 +185,13 @@ describe('runner: abort at every point of a run → skipped', () => {
       log: (m) => {
         logs.push(m);
         // The runner logs, then starts the wait: the abort lands once the 20 s wait is under way.
-        if (m.includes('retrying once')) setImmediate(() => ac.abort());
+        if (m.includes('retrying in')) setImmediate(() => ac.abort());
       },
     });
     const t0 = Date.now();
     const res = await runnerFor(client, { retryDelayMs: 20_000 }).run(req);
     expect(res).toMatchObject({ result: null, status: 'skipped', turns: 0 });
-    expect(logs.join('\n')).toMatch(/429.*retrying once in 20000 ms/);
+    expect(logs.join('\n')).toMatch(/429.*retrying in 1\d{4} ms/);
     expect(Date.now() - t0).toBeLessThan(5_000);
     expect(bodies).toHaveLength(1);
   }, 10_000);

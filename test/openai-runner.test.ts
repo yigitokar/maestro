@@ -304,7 +304,7 @@ describe('OpenAIRunner', () => {
     expect(res).toMatchObject({ status: 'ok', result: 'part one, part two' });
     const input = requests[1]!.body.input;
     expect(input.some((i: any) => i.type === 'function_call')).toBe(false);
-    expect(input.at(-1).content).toMatch(/^Continue/);
+    expect(input.at(-1).content).toMatch(/that call was not run/);
     mockOpenAI(cut, cut);
     expect((await new OpenAIRunner().run(request().req)).error).toBe(
       'max_tokens reached again after one continuation',

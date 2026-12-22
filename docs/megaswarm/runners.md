@@ -25,7 +25,11 @@ megaswarm run review.js --model claude-sonnet-5-5
 
 The run's model defaults to `claude-opus-5-5`. Set it with `--model`, or per agent with `opts.model`.
 
-Limits for one agent: at most 40 model turns, and 16,000 output tokens per request. A reply cut off by the token limit is continued once.
+Limits for one agent: at most 40 model turns, and 16,000 output tokens per request.
+
+- **Turns.** Shortly before the last one the agent is told to finish with what it has, a writer to commit first. An agent that still calls tools on its last turn returns `null`.
+- **Long replies.** A reply cut off by the token limit is continued once, with a limit of 32,000. If that is cut off too, the agent returns `null`, and the text is kept in the journal as `raw`. A reply cut off by a full context window also gives `null`.
+- **Overload.** A 429, 5xx or connection error is tried again with growing waits, at least as long as the server asks and for up to 3 minutes in all. The agent keeps the turns it finished, and its concurrency slot. In library calls, `retryDelayMs` sets the first wait and `maxRetryMs` the total.
 
 Prompt caching is on. The system prompt and tool definitions are cached across agents, and each agent's transcript is cached across its turns.
 
@@ -164,7 +168,7 @@ How OpenAI agents differ from Claude agents:
 - **Caching.** OpenAI caches repeated prefixes on its own. Cached tokens are reported as `cache_read_input_tokens`.
 - **Effort.** Every value, `low` through `max`, is sent unchanged as `reasoning.effort`. Which values a model accepts depends on the model; check its page in OpenAI's model list.
 - **Structured answers.** The default is `submit-tool`, as with Gateway. `two-stage` and `single-stage` use OpenAI's strict JSON schema output. Every mode checks the answer against your original schema.
-- **Retries.** A 429, 5xx or connection error is retried twice, after 5 and 10 seconds. A 429 for an exhausted quota is not retried.
+- **Retries.** As for Claude, except that a 429 for an exhausted quota is not tried again. `maxRetries` limits the number of tries (default 8).
 
 Limits, live follow-up messages, the writer's commit reminder and the one continuation after the output limit work as for Claude.
 
