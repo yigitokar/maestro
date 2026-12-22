@@ -4,6 +4,7 @@
 // The page script below is plain ES5-style JavaScript inside a TS template literal: it must not use
 // backticks or the dollar-brace sequence.
 
+import { isClaudeModel, modelLabel } from './models.js';
 import { BOARD_CSS, BOARD_JS } from './viz-board.js';
 import { DISCUSSION_CSS, DISCUSSION_JS } from './viz-discussion.js';
 import { escapeHtml, FORMAT_JS } from './viz-format.js';
@@ -404,7 +405,7 @@ const SCRIPT = `
           a.order.push(l.id);
           noteLane(a, l.group, l.phase).agents.push(e);
         }
-        e.end = l.t; e.status = l.status; e.cached = !!l.cached; e.usage = l.usage || null;
+        e.end = l.t; e.status = l.status; e.cached = !!l.cached; e.usage = l.usage || null; e.model = l.model;
         if (e.cached) {
           // A cache hit writes no row: it shows the latest ok row written before it.
           var prior = written[l.key + '|ok'] || 0;
@@ -489,6 +490,19 @@ const SCRIPT = `
   ${DISCUSSION_JS}
   ${BOARD_JS}
 
+  var isClaudeModel = ${isClaudeModel.toString()};
+  var modelLabel = ${modelLabel.toString()};
+  /** What the agents of an attempt ran on; before the first of them ends, what they were asked to. */
+  function attemptModel(a) {
+    var names = [];
+    a.order.forEach(function (id) {
+      var m = a.agents[id].model;
+      if (m && names.indexOf(m) < 0) names.push(m);
+    });
+    if (names.length > 3) names = names.slice(0, 3).concat('…');
+    return names.join(', ') || modelLabel(a.start.runner, a.start.model);
+  }
+
   function renderOutcome(attempts, a) {
     var panel = $('outcome-panel');
     var outcome = isLatestAttempt(attempts) && state.outcome;
@@ -549,7 +563,7 @@ const SCRIPT = `
     var metaBits = [BOOT.runId];
     if (start) {
       metaBits.push(start.runner.replace(/Runner$/, '').toLowerCase());
-      metaBits.push(start.model);
+      metaBits.push(attemptModel(a));
       metaBits.push(fmtDate(a.t0));
       if (start.resume) metaBits.push('resume');
     }
@@ -907,7 +921,9 @@ const SCRIPT = `
     }
     var p = g.prompt;
     if (p) {
-      fact('Model', p.model || (a && a.start ? a.start.model + ' (default)' : null));
+      var first = a && a.start ? a.start : {};
+      var shown = modelLabel(first.runner, p.model || first.model, g.model);
+      fact('Model', shown && !g.model && !p.model && shown === first.model ? shown + ' (default)' : shown);
       fact('Effort', p.effort);
       fact('Isolation', p.isolation ? 'worktree' : null);
       fact('Tools', p.tools && p.tools.length ? p.tools.join(', ') : null);

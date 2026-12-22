@@ -399,7 +399,26 @@ describe('CodexRunner: schema', () => {
     expect(nested).toEqual(original);
   });
 
-  it.each(['not JSON', '{"count":"two"}', '{"count":0}'])(
+  it('lets the model leave an optional property out, and takes the null out of the answer', async () => {
+    const finding = {
+      type: 'object',
+      properties: { file: { type: 'string' }, line: { type: 'integer' }, level: { enum: ['high', 'low'] } },
+      required: ['file'],
+    };
+    scenario({ finalText: '{"file":"a.ts","line":null,"level":null}', steps: [{ event: turn({}) }] });
+    const result = await new CodexRunner({ bin }).run(makeReq({ schema: finding }).req);
+    expect(result).toMatchObject({ status: 'ok', result: { file: 'a.ts' } });
+    expect(Object.keys(result.result as object)).toEqual(['file']);
+    const sent = records()[0]!.schema;
+    expect(sent.required).toEqual(['file', 'line', 'level']);
+    expect(sent.properties).toEqual({
+      file: { type: 'string' },
+      line: { type: ['integer', 'null'] },
+      level: { anyOf: [{ enum: ['high', 'low'] }, { type: 'null' }] },
+    });
+  });
+
+  it.each(['not JSON', '{"count":"two"}', '{"count":0}', '{"count":null}'])(
     'rejects %s with raw text and no retry',
     async (text) => {
       scenario({ finalText: text, steps: [{ event: turn({}) }] });

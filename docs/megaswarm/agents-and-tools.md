@@ -28,6 +28,10 @@ A schema's root must be an object, and every name in `required` must be in `prop
 
 The answer is checked against the schema you wrote. If the model's answer does not fit after a second attempt, the agent returns `null`.
 
+Leave a property out of `required` when the agent may not know it, so that it does not have to make one up. Your script then finds the property missing.
+
+List every property. Providers close each object in a schema, so an agent cannot add keys of its own: an object without `properties`, or a map written with `additionalProperties`, comes back as `{}`. Ask for an array of `{ key, value }` objects instead. The run log warns about such a schema.
+
 ## Shared message boards
 
 Give agents the same `board` name to share findings before `parallel()` returns. Each agent joins at most one board. Names are case-sensitive and match `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`. A child workflow can use the same name to join a parent's board. Other runs have separate boards, even if the names match.

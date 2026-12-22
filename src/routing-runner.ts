@@ -4,6 +4,7 @@
 
 import { CodexRunner, type CodexRunnerOptions } from './codex-runner.js';
 import { GeminiRunner, type GeminiRunnerOptions } from './gemini-runner.js';
+import { isClaudeModel } from './models.js';
 import { AnthropicRunner, type AnthropicRunnerOptions } from './runner.js';
 import { sdkRequestLimit } from './sdk-loop.js';
 import type { AgentRunner, RunRequest, RunResult } from './types.js';
@@ -30,9 +31,8 @@ function isAgentRunner(v: unknown): v is AgentRunner {
 }
 
 export function defaultModelRoute(model: string): Provider {
-  const trimmed = model.trim();
-  if (/^(?:claude-|anthropic\/)/i.test(trimmed)) return 'anthropic';
-  if (/^(?:gemini-|gemma-|google\/)/i.test(trimmed)) return 'gemini';
+  if (isClaudeModel(model)) return 'anthropic';
+  if (/^(?:gemini-|gemma-|google\/)/i.test(model.trim())) return 'gemini';
   return 'codex';
 }
 

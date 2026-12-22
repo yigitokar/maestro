@@ -11,6 +11,7 @@ import { readCallOrder } from './call-order.js';
 import { nameFiles } from './code-state.js';
 import type { EventLogLine } from './event-log.js';
 import { readEntries, readFailureInput, readResultBlob, readTrace } from './journal.js';
+import { modelLabel } from './models.js';
 import { runOwner } from './run-writer.js';
 import type { DroppedSlot, Entry, EntryStatus, LiveAgentStatus, TraceToolCall, Usage } from './types.js';
 import { DEFAULT_MODEL } from './types.js';
@@ -53,6 +54,8 @@ export interface InspectedNode {
   board?: string;
   status: EntryStatus;
   error?: string;
+  /** The model the runner reported for this call; null when it does not know (see `RunResult.model`). */
+  model?: string | null;
   usage: Usage;
   input?: InspectedNodeInput;
   resultPreview?: string;
@@ -117,7 +120,10 @@ export interface InspectReport {
   warning?: string;
   compact: boolean;
   full?: boolean;
+  /** The model for agents that name none. Absent when the runner puts its own default in its place. */
   model?: string;
+  /** The models that the runner reported for the agents of the latest attempt, if it did. */
+  models?: string[];
   runner?: string;
   dryRun?: boolean;
   replayedFrom?: { runId: string; from?: string };
@@ -603,7 +609,8 @@ export async function inspectRun(
           prompt: cut.text,
           ...(eventTruncated ? {} : { promptLength: prompt.length }),
           ...(cut.truncated || eventTruncated ? { promptTruncated: true } : {}),
-          model: recorded?.model ?? promptMeta?.model,
+          // Older rows have the run's default here although the runner did not know the model.
+          model: row.model === null ? options?.model : (recorded?.model ?? promptMeta?.model),
           tools: recorded?.tools ?? promptMeta?.tools,
           effort: options?.effort,
           isolation: options?.isolation,
@@ -639,6 +646,7 @@ export async function inspectRun(
         ...(row.board ? { board: row.board } : {}),
         status: row.status,
         ...(row.error !== undefined ? { error: row.error } : {}),
+        ...(row.model !== undefined ? { model: row.model } : {}),
         usage: row.usage,
         ...(input ? { input } : {}),
         ...(resultPreview !== undefined ? { resultPreview } : {}),
@@ -786,6 +794,7 @@ export async function inspectRun(
   const model = typeof runMeta?.model === 'string' ? runMeta.model : evMeta.model;
   const runner = typeof runMeta?.runner === 'string' ? runMeta.runner : evMeta.runner;
   const dryRun = typeof runMeta?.dryRun === 'boolean' ? runMeta.dryRun : evMeta.dryRun;
+  const models = [...new Set(latestRows.flatMap((row) => row.model ?? []))];
   const { staleCacheHits, journalCacheHits } = stats;
   const unfinished =
     status === 'interrupted'
@@ -815,7 +824,8 @@ export async function inspectRun(
     ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}),
     compact,
     ...(opts.full ? { full: true } : {}),
-    ...(model !== undefined ? { model } : {}),
+    ...(model !== undefined && modelLabel(runner, model) === model ? { model } : {}),
+    ...(models.length > 0 ? { models } : {}),
     ...(runner !== undefined ? { runner } : {}),
     dryRun,
     ...(replayedFrom ? { replayedFrom } : {}),
@@ -864,7 +874,10 @@ export function formatInspectMarkdown(report: InspectReport): string {
 
   const metaParts: string[] = [];
   if (report.runner) metaParts.push(`runner: \`${report.runner}\``);
-  if (report.model) metaParts.push(`model: \`${report.model}\``);
+  const own = modelLabel(report.runner, DEFAULT_MODEL);
+  const models = report.models ?? (report.model ? [report.model] : own && own !== DEFAULT_MODEL ? [own] : []);
+  if (models.length > 0)
+    metaParts.push(`${models.length > 1 ? 'models' : 'model'}: ${models.map((m) => `\`${m}\``).join(', ')}`);
   metaParts.push(
     `agents: ${report.stats.totalAgents} (${report.stats.ok} ok, ${report.stats.null} null, ${report.stats.skipped} skipped)`,
   );
@@ -963,7 +976,8 @@ export function formatInspectMarkdown(report: InspectReport): string {
 
       const specParts: string[] = [];
       if (node.board) specParts.push(`board=\`${node.board}\``);
-      if (node.input?.model) specParts.push(`model=\`${node.input.model}\``);
+      const model = modelLabel(report.runner, node.input?.model, node.model);
+      if (model) specParts.push(`model=\`${model}\``);
       if (node.input?.effort) specParts.push(`effort=\`${node.input.effort}\``);
       if (node.input?.isolation) specParts.push(`isolation=\`${node.input.isolation}\``);
       if (node.input?.schema === true) specParts.push('schema present (definition unavailable)');

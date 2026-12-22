@@ -11,6 +11,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveGeminiModel } from './gemini-runner.js';
 import { canonicalJSON, readEntries } from './journal.js';
+import { isClaudeModel } from './models.js';
 import { defaultModelRoute } from './routing-runner.js';
 import { resolveStateDir } from './state-dir.js';
 import type { AgentRunner, Entry, Usage } from './types.js';
@@ -428,7 +429,7 @@ function usageCost(usage: Usage, model: string, prices: Record<string, ModelPric
 function effectiveModel(runner: string | undefined, model: string | undefined): string | undefined {
   const route = runner === 'RoutingRunner' && model ? defaultModelRoute(model) : undefined;
   if (runner === 'GeminiRunner' || route === 'gemini') return resolveGeminiModel(model ?? '');
-  if ((runner === 'CodexRunner' || route === 'codex') && model?.startsWith('claude-')) return undefined;
+  if ((runner === 'CodexRunner' || route === 'codex') && model && isClaudeModel(model)) return undefined;
   return model;
 }
 

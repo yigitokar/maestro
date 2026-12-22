@@ -120,8 +120,8 @@ export interface Entry {
   failureInput?: {
     prompt: string;
     options: AgentOpts;
-    /** The model the runner reported sending; the requested model when it named none. */
-    model: string;
+    /** The model the runner reported sending, otherwise the requested one. Absent when neither is known. */
+    model?: string;
     tools: string[];
   };
   /** Large failure inputs live in blobs/<key>.input.json. */
