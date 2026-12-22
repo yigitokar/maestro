@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli.js';
 import { type GcResult, gc, Isolation } from '../src/isolation.js';
 import type { AgentRunner, RunRequest } from '../src/types.js';
-import { run } from '../src/workflow.js';
+import { replay, run } from '../src/workflow.js';
 
 let dir: string;
 let repo: string;
@@ -92,6 +92,37 @@ it('leaves a live run alone, even with --force and when it was started in a link
   expect(await gc({ repoDir: repo })).toMatchObject({ unmergedBranches: ['wf/r1/w'], inUse: [] });
 });
 
+// A resumed run, or a replay, has work on branches long before it reaches the calls that made them. Its own
+// lock is no help here: gc looks for locks under the main checkout, and this state is in a linked worktree.
+it('leaves the saved branches of a resumed run and of a replay alone from the start', async () => {
+  const linked = path.join(dir, 'linked');
+  git(repo, 'worktree', 'add', '-q', '-b', 'feature', linked);
+  const during: GcResult[] = [];
+  const runner: AgentRunner = {
+    async run(req: RunRequest) {
+      if (req.prompt === 'write') await commit(req.cwd, 'new.txt');
+      else during.push(await gc({ repoDir: repo, delete: true, force: true }));
+      return { status: 'ok', result: 'done', usage: { input_tokens: 1, output_tokens: 1 }, turns: 1 };
+    },
+  };
+  // The first agent has another prompt each time, so it runs before the saved writer is reached.
+  const script = `export const meta = { name: 'w', description: 'd' }
+    await agent('look ' + args, { label: 'look' })
+    return agent('write', { label: 'w', isolation: 'worktree', tools: ['write_file'] })`;
+  const written = { result: 'done', branchName: 'wf/r1/w' };
+  expect(await run({ script, args: 1, runId: 'r1', cwd: linked, runner }).promise).toEqual(written);
+  expect(await run({ script, args: 2, resumeFromRunId: 'r1', cwd: linked, runner }).promise).toEqual(written);
+  const fork = replay({ fromRunId: 'r1', script, args: 3, cwd: linked, runner });
+  expect(await fork.promise).toEqual(written);
+  const nothing = { mergedBranches: [], unmergedBranches: [], removed: [], inUse: [] };
+  expect(during).toEqual([
+    { dirtyWorktrees: [], ...nothing },
+    { dirtyWorktrees: [], ...nothing, inUse: ['wf/r1/w'] },
+    { dirtyWorktrees: [], ...nothing, inUse: ['wf/r1/w'] },
+  ]);
+  expect(await inUseFiles()).toEqual([]);
+});
+
 describe('gc --delete --force', () => {
   const force = () => gc({ repoDir: repo, delete: true, force: true });
 
@@ -116,7 +147,7 @@ describe('gc --delete --force', () => {
     expect(await force()).toMatchObject({ removed: [], inUse: ['wf/r1/x'] });
   });
 
-  it('goes by the lock of the run where there is no in-use file (an older version, a run just resumed)', async () => {
+  it('goes by the lock of the run where there is no in-use file (an older version)', async () => {
     git(repo, 'branch', 'wf/r1/x');
     git(repo, 'branch', 'wf/r2/x');
     const lock = (run: string, pid: number) =>
@@ -130,17 +161,13 @@ describe('gc --delete --force', () => {
 
   it('keeps the branches that a replay takes over from its source run', async () => {
     git(repo, 'branch', 'wf/source/w');
-    const replay = new Isolation({ repoDir: repo, runId: 'copy', live: true });
+    const fork = new Isolation({ repoDir: repo, runId: 'copy', live: true });
     const commitSha = git(repo, 'rev-parse', 'HEAD');
-    const entry = { key: 'k:0', result: { branchName: 'wf/source/w' } };
-    const claimed = replay.claimCachedWriter({
-      ...entry,
-      writer: { branchName: 'wf/source/w', commitSha },
-    } as Parameters<Isolation['claimCachedWriter']>[0]);
-    expect(claimed).toBe(true);
-    await vi.waitFor(async () => expect(await inUseFiles()).toHaveLength(1));
+    const writer = { branchName: 'wf/source/w', commitSha };
+    await fork.reserve([{ writer }, {}] as unknown as Parameters<Isolation['reserve']>[0]);
+    expect(await inUseFiles()).toHaveLength(1);
     expect(await force()).toMatchObject({ removed: [], inUse: ['wf/source/w'] });
-    await replay.release();
+    await fork.release();
     expect(await force()).toMatchObject({ removed: ['wf/source/w'], inUse: [] });
     expect(branches()).toEqual(['']);
   });
