@@ -5,7 +5,9 @@
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
+import { findStaleAnswers, nameFiles, readCodeState } from './code-state.js';
 import { loadCustomTools } from './custom-tools.js';
+import { readEntries } from './journal.js';
 import { prepareReplaySeed } from './replay.js';
 import { errorText, runErrorText } from './run-error.js';
 import { parseScript } from './runtime.js';
@@ -49,7 +51,8 @@ export interface WorkflowToolContext
 }
 
 export type WorkflowToolResult =
-  | { runId: string; scriptPath: string; status: 'started' }
+  /** `warning`: saved answers that this run can reuse are about other code than there is now. */
+  | { runId: string; scriptPath: string; status: 'started'; warning?: string }
   | { is_error: true; content: string };
 
 export interface WorkflowReplayInput {
@@ -70,6 +73,7 @@ export type WorkflowReplayResult =
       invalidatedAgents: number;
       scriptPath: string;
       status: 'started';
+      warning?: string;
     }
   | { is_error: true; content: string };
 
@@ -173,6 +177,22 @@ function present(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0;
 }
 
+/** The caller can still stop the run when it hears at the start that old answers are about old code. */
+async function staleWarning(
+  run: Omit<Parameters<typeof findStaleAnswers>[0], 'now'>,
+): Promise<{ warning?: string }> {
+  if (!run.rows.some((row) => row.code !== undefined)) return {};
+  const stale = await findStaleAnswers({ ...run, now: await readCodeState(run.cwd, run.stateDir) });
+  if (!stale) return {};
+  const files = nameFiles(stale.files);
+  return {
+    warning:
+      `${stale.count} saved ${stale.count === 1 ? 'answer was' : 'answers were'} recorded before the code changed` +
+      `${files && ` (${files})`}. Those whose prompt is the same are reused as they are. To redo them, stop this ` +
+      'run and start a new one.',
+  };
+}
+
 /**
  * Starts the run and returns at once with its runId; the run continues in the background and
  * `ctx.onComplete` receives the outcome. Invalid input, a missing or impure meta block and syntax
@@ -216,6 +236,7 @@ export async function handleWorkflowToolCall(
   }
   const stateDir = resolveStateDir(cwd, ctx.stateDir);
   let script: string | undefined;
+  let stale: { warning?: string } = {};
   try {
     if (present(inp.script)) script = inp.script;
     else if (present(inp.scriptPath)) script = await fs.readFile(path.resolve(cwd, inp.scriptPath), 'utf8');
@@ -232,13 +253,13 @@ export async function handleWorkflowToolCall(
   if (resume !== undefined) {
     if (!SAFE_ID.test(resume)) return fail(`invalid resumeFromRunId "${resume}"`);
     const runsDir = path.join(stateDir, 'runs');
-    const storedScript = path.join(runsDir, resume, 'script.js');
-    if (!existsSync(path.join(runsDir, resume))) return fail(`no run ${resume} under ${runsDir}`);
-    if (script === undefined) {
+    const runDir = path.join(runsDir, resume);
+    if (!existsSync(runDir)) return fail(`no run ${resume} under ${runsDir}`);
+    let stored = script;
+    if (stored === undefined) {
       // Validated here, not passed on: run() rereads the stored script.js itself (decision 10).
-      let stored: string;
       try {
-        stored = await fs.readFile(storedScript, 'utf8');
+        stored = await fs.readFile(path.join(runDir, 'script.js'), 'utf8');
       } catch (err) {
         return fail(`run ${resume} has no stored script.js to resume: ${errorText(err)}`);
       }
@@ -249,7 +270,9 @@ export async function handleWorkflowToolCall(
       }
     }
     try {
-      await checkRunMode(path.join(runsDir, resume), ctx.runner);
+      const saved = await checkRunMode(runDir, ctx.runner);
+      const rows = await readEntries(runDir).catch(() => []);
+      stale = await staleWarning({ cwd, stateDir, rows, saved: saved?.code, script: stored });
     } catch (err) {
       return fail(errorText(err));
     }
@@ -283,7 +306,8 @@ export async function handleWorkflowToolCall(
       onComplete?.(handle.runId, { ok: false, error: runErrorText(err) });
     },
   );
-  return { runId: handle.runId, scriptPath: path.join(handle.runDir, 'script.js'), status: 'started' };
+  const scriptPath = path.join(handle.runDir, 'script.js');
+  return { runId: handle.runId, scriptPath, status: 'started', ...stale };
 }
 
 /**
@@ -334,19 +358,21 @@ export async function handleWorkflowReplayCall(
   const sourceRunDir = path.join(stateDir, 'runs', fromRunId);
 
   let seed: Awaited<ReturnType<typeof prepareReplaySeed>>;
+  let saved: Awaited<ReturnType<typeof checkRunMode>>;
   try {
     seed = await prepareReplaySeed(sourceRunDir, fromRunId, from);
-    await checkRunMode(sourceRunDir, ctx.runner);
+    saved = await checkRunMode(sourceRunDir, ctx.runner);
   } catch (err) {
     return fail(errorText(err));
   }
 
   let script: string | undefined;
+  let stored = '';
   try {
     if (present(inp.script)) script = inp.script;
     else if (present(inp.scriptPath)) script = await fs.readFile(path.resolve(cwd, inp.scriptPath), 'utf8');
     else {
-      const stored = await fs.readFile(path.join(sourceRunDir, 'script.js'), 'utf8');
+      stored = await fs.readFile(path.join(sourceRunDir, 'script.js'), 'utf8');
       parseScript(stored);
     }
   } catch (err) {
@@ -360,6 +386,8 @@ export async function handleWorkflowReplayCall(
     }
   }
 
+  const rows = seed.seededRows;
+  const stale = await staleWarning({ cwd, stateDir, rows, saved: saved?.code, script: script ?? stored });
   const { onComplete, ...runOpts } = ctx;
   let handle: ReturnType<typeof run>;
   try {
@@ -393,6 +421,7 @@ export async function handleWorkflowReplayCall(
     invalidatedAgents: seed.invalidatedCount,
     scriptPath: path.join(handle.runDir, 'script.js'),
     status: 'started',
+    ...stale,
   };
 }
 

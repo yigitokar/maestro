@@ -129,6 +129,14 @@ export function widgetModel(
       end = { ok: l.ok, error: l.error, t: l.t };
     }
   }
+  if (!end && snap.interrupted) {
+    end = { ok: false, error: 'Interrupted: the run stopped without writing its end record.', t: last };
+    for (const a of order) {
+      if (a.end !== null) continue;
+      a.end = last - t0;
+      a.status = 'skipped';
+    }
+  }
 
   const counts: Record<State, number> = { queued: 0, running: 0, ok: 0, null: 0, skipped: 0, cached: 0 };
   let tokensIn = 0;

@@ -27,6 +27,8 @@ export type EventLogExtra =
       model: string;
       concurrency: number;
       budget: number | null;
+      /** Files that changed since saved answers were recorded (the first few), when there are such answers. */
+      changed?: { files: string[]; total: number };
     }
   | {
       type: 'agent_prompt';

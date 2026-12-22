@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { writeAtomicFile } from './atomic-json.js';
 import { type EventLogLine, readEventLines } from './event-log.js';
 import { readEntries, readResultBlob, readTrace } from './journal.js';
+import { runOwner } from './run-writer.js';
 import type { Entry, EntryStatus, Trace, Usage } from './types.js';
 import { vizPage } from './viz-page.js';
 import { vizWidget, widgetModel } from './viz-widget.js';
@@ -49,6 +50,8 @@ export interface VizSnapshot {
   outcome?: PersistedOutcome;
   /** Identifies the outcome file as it is now (absent: no outcome). A poll sends back the one it has. */
   outcomeVersion?: string;
+  /** There is no outcome and the process that ran the run is gone. */
+  interrupted?: true;
   /** Server clock, so a live page measures running agents against the same clock that wrote `t`. */
   now: number;
 }
@@ -103,6 +106,8 @@ export async function readSnapshot(
   from = 0,
   haveOutcome?: string,
 ): Promise<VizSnapshot> {
+  // The owner goes first: it lets go of the run only after the outcome is on disk.
+  const owner = await runOwner(runDir);
   const [{ lines, offset }, rows, version] = await Promise.all([
     readEventLines(runDir, from),
     readRows(runDir),
@@ -119,6 +124,7 @@ export async function readSnapshot(
     ...(version !== undefined && (outcome !== undefined || version === haveOutcome)
       ? { outcomeVersion: version }
       : {}),
+    ...(version === undefined && !owner?.alive ? { interrupted: true as const } : {}),
     now: Date.now(),
   };
 }

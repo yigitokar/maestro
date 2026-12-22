@@ -8,9 +8,12 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type BoardHistory, recordBoardEvent } from './board-history.js';
 import { readCallOrder } from './call-order.js';
+import { nameFiles } from './code-state.js';
 import type { EventLogLine } from './event-log.js';
 import { readEntries, readFailureInput, readResultBlob, readTrace } from './journal.js';
+import { runOwner } from './run-writer.js';
 import type { DroppedSlot, Entry, EntryStatus, LiveAgentStatus, TraceToolCall, Usage } from './types.js';
+import { DEFAULT_MODEL } from './types.js';
 import { addUsage, cacheReadRatio, totalInput } from './usage.js';
 import { readEventLines } from './viz.js';
 import { type PersistedOutcome, readOutcome } from './workflow.js';
@@ -98,13 +101,19 @@ export interface RunFailure {
   where: string[];
 }
 
+/** `interrupted`: the run has no end and the process that ran it is gone. A resume finishes it. */
+export type RunStatus = 'done' | 'failed' | 'running' | 'interrupted';
+
 export interface InspectReport {
   runId: string;
   name?: string;
-  status: 'done' | 'failed' | 'running';
+  status: RunStatus;
   /** True when the outcome is ok but an agent ended null or skipped, or a slot was dropped. */
   degraded: boolean;
-  /** One sentence for a reader who sees only the result; set when `degraded`. */
+  /**
+   * What a reader who sees only the result has to know: that it is incomplete (`degraded`), that it rests on
+   * answers from before the code changed, or that the run did not get to its end and how to finish it.
+   */
   warning?: string;
   compact: boolean;
   full?: boolean;
@@ -122,6 +131,8 @@ export interface InspectReport {
     null: number;
     skipped: number;
     journalCacheHits: number;
+    /** Those of `journalCacheHits` whose agent saw other code than this attempt started with. */
+    staleCacheHits: number;
     liveCalls: number;
     inputTokens: number;
     outputTokens: number;
@@ -225,6 +236,47 @@ function degradedWarning(stats: InspectReport['stats'], failures: RunFailure[]):
   return `The result may be incomplete: ${parts.join(' and ')}.${reason}`;
 }
 
+/** A review that is resumed after the bugs were fixed still reports them. */
+function staleWarning(count: number, cached: number, changed?: { files: string[]; total: number }): string {
+  const files = changed ? nameFiles(changed.files, changed.total) : '';
+  return (
+    `${count} of ${cached} reused ${cached === 1 ? 'answer' : 'answers'} ${count === 1 ? 'was' : 'were'} recorded ` +
+    `before the code changed${files && ` (${files})`} and may be out of date. Start a new run to redo them.`
+  );
+}
+
+const RUNNER_FLAGS: Record<string, string> = {
+  CodexRunner: 'codex',
+  GeminiRunner: 'gemini',
+  GatewayRunner: 'gateway',
+  OpenAIRunner: 'openai',
+  RoutingRunner: 'auto',
+};
+
+/** The flags that keep a resume or replay on the provider and model of the run. Without them it is Claude. */
+function executionFlags(run: { runner?: string; model?: string; dryRun?: boolean }): string {
+  if (run.dryRun ?? run.runner === 'FakeRunner') return ' --dry-run';
+  const runner = RUNNER_FLAGS[run.runner ?? ''];
+  const model = run.model && run.model !== DEFAULT_MODEL && /^[\w./:@-]+$/.test(run.model) ? run.model : '';
+  return `${runner ? ` --runner ${runner}` : ''}${model && ` --model ${model}`}`;
+}
+
+/** How to go on with a run that has no end. */
+export function resumeCommand(
+  runId: string,
+  run: { runner?: string; model?: string; dryRun?: boolean },
+): string {
+  return `megaswarm run --resume ${runId}${executionFlags(run)}`;
+}
+
+/** The status of a run without an end: only its lock tells whether somebody is still working on it. */
+export async function openRunStatus(runDir: string): Promise<RunStatus> {
+  if ((await runOwner(runDir))?.alive) return 'running';
+  // It may have ended after the caller looked: the lock goes only once the outcome is on disk.
+  const outcome = await readOutcome(runDir);
+  return outcome ? (outcome.ok ? 'done' : 'failed') : 'interrupted';
+}
+
 function stringifyCompact(value: unknown): string {
   const s = JSON.stringify(value);
   return s === undefined ? 'null' : s;
@@ -274,6 +326,7 @@ function parseEventMetadata(events: EventLogLine[]) {
   const currentIdToKey = new Map<number, { key: string; group?: string }>();
   const live = new Map<number, LiveAgentStatus>();
   let journalCacheHits = 0;
+  let staleCacheHits = 0;
   let liveCalls = 0;
   const endedIds = new Set<number>();
   const starts = new Map<string, Extract<EventLogLine, { type: 'agent_start' }>>();
@@ -289,6 +342,7 @@ function parseEventMetadata(events: EventLogLine[]) {
       live.clear();
       if (inLastAttempt) {
         journalCacheHits = 0;
+        staleCacheHits = 0;
         liveCalls = 0;
         cachedInLastAttempt.clear();
       }
@@ -317,6 +371,7 @@ function parseEventMetadata(events: EventLogLine[]) {
         endedIds.add(ev.id);
         if (ev.cached) {
           journalCacheHits++;
+          if (ev.stale) staleCacheHits++;
           cachedInLastAttempt.add(ev.key);
         } else {
           liveCalls++;
@@ -346,7 +401,9 @@ function parseEventMetadata(events: EventLogLine[]) {
     durationMs: lastStart && endEvent ? Math.max(0, endEvent.t - lastStart.t) : undefined,
     promptByKey,
     liveAgents: [...live.values()],
+    changed: lastStart?.changed,
     journalCacheHits,
+    staleCacheHits,
     liveCalls,
     cachedInLastAttempt,
     starts,
@@ -466,20 +523,9 @@ export async function inspectRun(
           return row ? [{ ...row, index: start.id, label: start.label, phase: start.phase }] : [];
         });
 
-  const status: 'done' | 'failed' | 'running' =
-    evMeta.endEvent !== undefined
-      ? evMeta.endEvent.ok
-        ? 'done'
-        : 'failed'
-      : evMeta.lastStartIdx === -1 && outcome !== undefined
-        ? outcome.ok
-          ? 'done'
-          : 'failed'
-        : outcome !== undefined
-          ? outcome.ok
-            ? 'done'
-            : 'failed'
-          : 'running';
+  const end = evMeta.endEvent ?? outcome;
+  const status: RunStatus = end ? (end.ok ? 'done' : 'failed') : await openRunStatus(runDir);
+  if (!end && (status === 'done' || status === 'failed')) return inspectRun(runDir, runId, opts);
 
   // Aggregate usage spent in this run across attempts (matching `megaswarm runs`).
   const totalUsage: Usage = { input_tokens: 0, output_tokens: 0 };
@@ -728,6 +774,7 @@ export async function inspectRun(
     null: nullCount,
     skipped: skippedCount,
     journalCacheHits: evMeta.journalCacheHits,
+    staleCacheHits: evMeta.staleCacheHits,
     liveCalls: evMeta.liveCalls,
     inputTokens: totalInput(totalUsage),
     outputTokens: totalUsage.output_tokens,
@@ -736,26 +783,41 @@ export async function inspectRun(
     ...(evMeta.durationMs !== undefined ? { durationMs: evMeta.durationMs } : {}),
   };
 
+  const model = typeof runMeta?.model === 'string' ? runMeta.model : evMeta.model;
+  const runner = typeof runMeta?.runner === 'string' ? runMeta.runner : evMeta.runner;
+  const dryRun = typeof runMeta?.dryRun === 'boolean' ? runMeta.dryRun : evMeta.dryRun;
+  const { staleCacheHits, journalCacheHits } = stats;
+  const unfinished =
+    status === 'interrupted'
+      ? 'The process that ran this run is gone and left no result.'
+      : outcome?.ok === false && outcome.error.startsWith(`run ${runId} stopped`)
+        ? 'The run was stopped before it finished.'
+        : undefined;
+  const saved = new Set(rawRows.filter((row) => row.status === 'ok').map((row) => row.key)).size;
+  const warnings = [
+    ...(unfinished
+      ? [
+          `${unfinished} ${saved} ${saved === 1 ? 'answer is' : 'answers are'} saved. To finish it, resume it in ` +
+            `the same directory: Workflow({ resumeFromRunId: "${runId}" }) or ` +
+            `\`${resumeCommand(runId, { runner, model, dryRun })}\`.`,
+        ]
+      : []),
+    ...(degraded ? [degradedWarning(stats, failures)] : []),
+    ...(staleCacheHits > 0 ? [staleWarning(staleCacheHits, journalCacheHits, evMeta.changed)] : []),
+  ];
+
   return {
     ...(firstFailureReplaySelector !== undefined ? { firstFailureReplaySelector } : {}),
     runId,
     ...(evMeta.name !== undefined ? { name: evMeta.name } : {}),
     status,
     degraded,
-    ...(degraded ? { warning: degradedWarning(stats, failures) } : {}),
+    ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}),
     compact,
     ...(opts.full ? { full: true } : {}),
-    ...(typeof runMeta?.model === 'string'
-      ? { model: runMeta.model }
-      : evMeta.model !== undefined
-        ? { model: evMeta.model }
-        : {}),
-    ...(typeof runMeta?.runner === 'string'
-      ? { runner: runMeta.runner }
-      : evMeta.runner !== undefined
-        ? { runner: evMeta.runner }
-        : {}),
-    dryRun: typeof runMeta?.dryRun === 'boolean' ? runMeta.dryRun : evMeta.dryRun,
+    ...(model !== undefined ? { model } : {}),
+    ...(runner !== undefined ? { runner } : {}),
+    dryRun,
     ...(replayedFrom ? { replayedFrom } : {}),
     ...(reportOutcome !== undefined ? { outcome: reportOutcome } : {}),
     ...(argsPreview !== undefined ? { argsPreview } : {}),
@@ -772,17 +834,20 @@ export async function inspectRun(
   };
 }
 
-export type RunSummary = Pick<InspectReport, 'degraded' | 'warning' | 'stats' | 'failures' | 'logs'>;
+export type RunSummary = Pick<
+  InspectReport,
+  'status' | 'degraded' | 'warning' | 'stats' | 'failures' | 'logs'
+>;
 
 /**
- * What a reader needs beside a settled run's result to know whether to trust it. Undefined when the run
- * left no readable files: a missing summary must never hide the result itself.
+ * What a reader needs beside a run's result to know whether to trust it, or what became of a run without
+ * one. Undefined when the run left no readable files: a missing summary must never hide the result itself.
  */
 export async function summarizeRun(runDir: string, runId: string): Promise<RunSummary | undefined> {
   try {
     const report = await inspectRun(runDir, runId, { compact: true, maxUpstream: 0 });
-    const { degraded, warning, stats, failures, logs } = report;
-    return { degraded, ...(warning !== undefined ? { warning } : {}), stats, failures, logs };
+    const { status, degraded, warning, stats, failures, logs } = report;
+    return { status, degraded, ...(warning !== undefined ? { warning } : {}), stats, failures, logs };
   } catch {
     return undefined;
   }
@@ -977,11 +1042,8 @@ export function formatInspectMarkdown(report: InspectReport): string {
   if (report.firstFailureReplaySelector !== undefined) {
     const value = report.firstFailureReplaySelector;
     const selector = /^[\w.:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-    const mode = (report.dryRun ?? report.runner === 'FakeRunner') ? ' --dry-run' : '';
-    lines.push(
-      '',
-      `> Replay from first failure: \`megaswarm replay ${report.runId} --from ${selector}${mode}\``,
-    );
+    const command = `megaswarm replay ${report.runId} --from ${selector}${executionFlags(report)}`;
+    lines.push('', `> Replay from first failure: \`${command}\``);
   }
 
   return `${lines.join('\n')}\n`;

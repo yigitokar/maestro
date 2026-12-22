@@ -60,6 +60,7 @@ export type {
   InspectReport,
   RunFailure,
   RunOverviewItem,
+  RunStatus,
   RunSummary,
   UpstreamSummary,
 } from './inspect.js';

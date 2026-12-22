@@ -157,6 +157,10 @@ The full versions, with the `FINDINGS`, `VERDICT` and `BUGS` schemas, are in the
 
 Every run keeps `script.js`, `args.json`, `journal.jsonl` and `blobs/` under `.megaswarm/runs/<runId>/`. To edit a workflow, pass the new script with `resumeFromRunId`. Megaswarm reuses matching successful calls outside shared boards. A changed prompt reruns that call and any downstream calls whose inputs change. Failed and skipped calls run again, so you can raise the budget to finish interrupted work.
 
+The key does not cover the files an agent reads. After you fix what a review found, resuming it returns the old findings, with a `warning` that names the changed files. To check the code again, start a new run.
+
+A run with status `interrupted` was killed before its end. Resume it with `resumeFromRunId`: the answers it had are saved.
+
 Dry runs and live runs use separate cached answers. A cached writer also needs its original branch to point to the recorded commit. If the branch or commit ID is missing or the branch has moved, the writer runs again.
 
 Before you diagnose an unexpected or empty result, call `WorkflowInspect({ runId })` (or run `megaswarm inspect <runId> --compact --cwd <cwd>`). It returns only failed nodes, their input previews, errors, tool failures, and relevant upstream outputs from the latest attempt. Pass `full: true` (CLI `--full`) for complete workflow arguments and recorded fields. To iterate from a failing node without re-running expensive upstream calls or mutating the original run, call `WorkflowReplay({ fromRunId, from: '<unique label or #index>', script })` (or run `megaswarm replay <runId> --from <label> [script.js]`). You can also inspect raw rows with `megaswarm show <runId> --cwd <cwd>`. Do not assume a cached result is non-empty.

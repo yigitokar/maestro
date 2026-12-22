@@ -68,6 +68,8 @@ Without a `tools` option an agent gets the read-only set.
 | `glob` | Lists files by pattern. |
 | `bash` | Runs a command from a fixed list: `ls`, `cat`, `git log`, `git diff`, `git status`, `git show`, `rg`, `find`. |
 
+In a git repository `grep` and `glob` search what git does not ignore, tracked or not, and skip `node_modules` and Megaswarm's own directory. A path that is named is searched even when it is ignored. When something was left out, such as ignored directories, very large files or results over the limit, the answer says so, because an agent takes "No matches" as proof that something does not exist.
+
 Read-only agents are confined to the working directory: `read_file` and the path arguments of `bash` commands cannot leave it. `bash` rejects shell metacharacters, so a command cannot be chained or redirected.
 
 The write set is available only with `isolation: 'worktree'`.

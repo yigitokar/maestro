@@ -25,7 +25,14 @@ import { diffEvalRuns, formatEvalDiff, formatEvalSummary, listEvalRecords, runEv
 import { EVENT_LOG_FILE } from './event-log.js';
 import { GatewayRunner } from './gateway-runner.js';
 import { GeminiRunner } from './gemini-runner.js';
-import { formatInspectMarkdown, inspectRun, summarizeRun } from './inspect.js';
+import {
+  formatInspectMarkdown,
+  inspectRun,
+  openRunStatus,
+  type RunStatus,
+  resumeCommand,
+  summarizeRun,
+} from './inspect.js';
 import { gc } from './isolation.js';
 import { readEntries, readResultBlob, readTrace } from './journal.js';
 import { serveMcp } from './mcp.js';
@@ -118,7 +125,7 @@ export interface CliIO {
   stderr: ProgressStream;
   env: Record<string, string | undefined>;
   cwd: string;
-  /** Install a SIGINT handler that stops the run (default true only for the real process). */
+  /** Stop the run on SIGINT, SIGTERM and SIGHUP (default true only for the real process). */
   handleSignals: boolean;
   /** The CLI entry point supplies the system browser launcher. */
   openBrowser?(url: string): void;
@@ -415,14 +422,25 @@ async function parseExecutionOptions(
   };
 }
 
+/** Those of the flags `keys` that were given, ready to be appended to a command. */
+function repeatFlags(p: Parsed, keys: string[]): string {
+  let out = '';
+  for (const key of keys) {
+    const value = str(p, key);
+    if (value === undefined) continue;
+    out += ` --${key} ${/^[\w./:+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`}`;
+  }
+  return out;
+}
+
 /** Resume reads the saved script and args. Keep execution settings, never echo the args or replay selector. */
 function writeResumeHint(p: Parsed, io: CliIO, { runId, runDir }: RunHandle): void {
   if (!SAFE_ID.test(runId) || !existsSync(path.join(runDir, 'script.js'))) return;
-  const command = ['megaswarm', 'run', '--resume', runId];
-  if (p.flags.has('dry-run')) command.push('--dry-run');
-  if (p.flags.has('no-viz')) command.push('--no-viz');
-  else if (p.flags.has('no-open')) command.push('--no-open');
-  for (const key of [
+  let command = `megaswarm run --resume ${runId}`;
+  if (p.flags.has('dry-run')) command += ' --dry-run';
+  if (p.flags.has('no-viz')) command += ' --no-viz';
+  else if (p.flags.has('no-open')) command += ' --no-open';
+  command += repeatFlags(p, [
     'runner',
     'model',
     'structured-mode',
@@ -431,13 +449,25 @@ function writeResumeHint(p: Parsed, io: CliIO, { runId, runDir }: RunHandle): vo
     'cwd',
     'state-dir',
     'tools-dir',
-  ]) {
-    const value = str(p, key);
-    if (value === undefined) continue;
-    const quoted = /^[\w./:+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-    command.push(`--${key}`, quoted);
-  }
-  io.stderr.write(`megaswarm: resume with: ${command.join(' ')}\n`);
+  ]);
+  io.stderr.write(`megaswarm: resume with: ${command}\n`);
+}
+
+/**
+ * Calls `stop` on the first signal that asks this process to end, so that a run can save its outcome. The
+ * next signal ends the process at once. Returns a function that removes the handlers.
+ */
+function onStopSignal(stop: (signal: string) => void): () => void {
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+  const handler = (signal: string) => {
+    off();
+    stop(signal);
+  };
+  const off = () => {
+    for (const signal of signals) process.off(signal, handler);
+  };
+  for (const signal of signals) process.on(signal, handler);
+  return off;
 }
 
 function runVizOptions(p: Parsed, io: CliIO): RunVizOptions | undefined {
@@ -565,8 +595,7 @@ async function followRun(
   const mode = p.flags.has('dry-run') ? ' (dry run)' : '';
   io.stderr.write(`megaswarm: ${command} ${handle.runId}${source}${mode} in ${handle.runDir}\n`);
   const detach = attachTerminalProgress(handle, io.stderr);
-  const onSigint = () => handle.stop('interrupted (SIGINT)');
-  if (io.handleSignals) process.once('SIGINT', onSigint);
+  const offSignals = io.handleSignals && onStopSignal((signal) => handle.stop(`interrupted (${signal})`));
   try {
     const value = await handle.promise.finally(() => {
       detach();
@@ -587,7 +616,7 @@ async function followRun(
     if (!(e instanceof MegaswarmError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
     return 1;
   } finally {
-    if (io.handleSignals) process.off('SIGINT', onSigint);
+    if (offSignals) offSignals();
   }
 }
 
@@ -720,9 +749,14 @@ async function mcpCommand(p: Parsed, io: CliIO): Promise<number> {
         io.stderr.write('megaswarm mcp: the client process is gone; shutting down.\n');
         close();
       });
+      const offSignals = onStopSignal((signal) => {
+        io.stderr.write(`megaswarm mcp: ${signal}; shutting down.\n`);
+        close();
+      });
       const done = server.onclose;
       server.onclose = () => {
         stopWatching();
+        offSignals();
         done?.();
       };
     }
@@ -838,16 +872,12 @@ async function runsCommand(p: Parsed, io: CliIO): Promise<number> {
           break;
         }
       }
-      const status: 'done' | 'failed' | 'running' =
-        endEvent !== undefined
-          ? endEvent.ok
-            ? 'done'
-            : 'failed'
-          : lastStartIdx === -1 && outcome !== undefined
-            ? outcome.ok
-              ? 'done'
-              : 'failed'
-            : 'running';
+      const end = endEvent ?? outcome;
+      const status: RunStatus = end ? (end.ok ? 'done' : 'failed') : await openRunStatus(runDir);
+      const hint =
+        status === 'interrupted'
+          ? `\n    resume: ${resumeCommand(runId, lastStart ?? {})}${repeatFlags(p, ['cwd', 'state-dir'])}`
+          : '';
       const startedAt = firstStart?.t ?? events[0]?.t ?? st.mtimeMs;
       const attemptStart = lastStart?.t ?? startedAt;
       const finishedAt = endEvent?.t;
@@ -877,7 +907,7 @@ async function runsCommand(p: Parsed, io: CliIO): Promise<number> {
       const n = (v: number) => v.toLocaleString('en-US');
       const line =
         `${runId}  [${status}]  ${name ?? '-'}  ${dur}  ${agentSummary}  ` +
-        `${n(totalInput(usage))} in${cached}, ${n(usage.output_tokens)} out`;
+        `${n(totalInput(usage))} in${cached}, ${n(usage.output_tokens)} out${hint}`;
       return { runId, startedAt, line };
     }),
   );

@@ -97,6 +97,8 @@ export interface Entry {
   board?: string;
   /** Successful worktree handoff verified by the host. Older rows lack the commit and must rerun. */
   writer?: { branchName: string; commitSha: string };
+  /** What the code looked like when the attempt began: a key of `code` in run.json. Absent in older rows. */
+  code?: string;
   label?: string;
   phase?: string;
   /** Inline result, or `{ blob: key }` when `blob` is true (result > 64 KB lives in blobs/<key>.json). */
@@ -290,6 +292,8 @@ export type WorkflowEvent =
        * Absent on a cache hit, which sends nothing, and when the runner reported nothing.
        */
       model?: string | null;
+      /** A cache hit whose agent saw other code than there is now. */
+      stale?: true;
     }
   | { type: 'phase'; runId: string; title: string; group?: string }
   | {
