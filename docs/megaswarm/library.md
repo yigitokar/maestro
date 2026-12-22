@@ -96,7 +96,7 @@ import { AnthropicRunner, CodexRunner, FakeRunner, GatewayRunner, GeminiRunner, 
 await run({ scriptPath: 'review.js', runner: new CodexRunner() }).promise;
 ```
 
-- `AnthropicRunner({ client?, maxTurns?, maxTokens?, structuredMode? })`
+- `AnthropicRunner({ client?, maxTurns?, maxTokens?, retryDelayMs?, maxRetryMs?, structuredMode? })`: `retryDelayMs` (default 5,000) is the first wait after a 429, 5xx or connection error, `maxRetryMs` (default 180,000) the time after which the agent gives up. The Gemini, Gateway and OpenAI runners take both too.
 - `CodexRunner({ model?, ignoreUserConfig?, customToolsMcp?, minimal? })`: `minimal` (default `true`) runs agents without your Codex MCP servers and ambient features. See [Runners](/megaswarm/runners#codex).
 - `GeminiRunner({ apiKey?, model?, maxTurns?, maxTokens?, structuredMode?, store? })`: uses `GEMINI_API_KEY` or `GOOGLE_API_KEY` unless `apiKey` is supplied; `model` overrides the workflow model for every agent it runs.
 - `GatewayRunner({ apiKey?, maxTurns?, maxTokens?, structuredMode? })`: uses `AI_GATEWAY_API_KEY` unless `apiKey` is supplied; defaults to `submit-tool` for schema answers.

@@ -227,12 +227,12 @@ interface AgentRunner {
 - `isolation` yoksa araç listesi salt-okurdur ve bu runner'da zorlanır, script'in `tools` ile yazma aracı istemesi reddedilir.
 - Runner içinde alt ajan yoktur. Ajan `agent()` çağıramaz, workflow başlatamaz. Semafor kıtlığının (slot tutan ajanın slot bekleyen çocuğu) tek kaynağı budur ve kapalıdır.
 - `stop_reason === 'refusal'` görülürse ajan null sayılır, kategori log'lanır, retry yapılmaz.
-- `stop_reason === 'max_tokens'` görülürse bir kez "devam et" ile tekrar denenir.
+- `stop_reason === 'max_tokens'` görülürse bir kez, daha yüksek bir `max_tokens` ve "devam et" ile tekrar denenir. Bir araç turundan sonra bu hak yenilenir.
 - **Prompt caching.** Render sırası araçlar → sistem → mesajlar. Araç tanımları sabit sırada, sistem prompt'u tek bir text bloğu olarak gider ve o bloğa `cache_control: { type: 'ephemeral' }` konur: aynı araç listesi ve CLAUDE.md ile koşan bütün ajanlar bu prefix'i paylaşır. Değişken içerik (prompt, içine gömülü args, transcript) breakpoint'ten sonra gelir. Araç döngüsünde ayrıca istek düzeyinde `cache_control` (otomatik breakpoint) verilir; son bloğa yerleşir ve transcript büyüdükçe ilerler, böylece her tur bir önceki turun prefix'ini cache'ten okur. Stage 2 yalnızca sistem breakpoint'ini taşır: `tool_choice` değiştiği için mesaj cache'i dokümana göre zaten geçersizdir, otomatik breakpoint tüm transcript'i yazma primiyle bir kez daha yazardı. Her turun `cache_read_input_tokens` ve `cache_creation_input_tokens` değerleri `usage`'a eklenir. Budget yalnızca çıktı tokenini saydığı için caching bütçeyi değiştirmez.
 - Ajan birbirinin çıktısını görmez; sadece script'in prompt'a koyduğu kadarını bilir.
 
 **Hata halleri.**
-- 429 ve 5xx: SDK retry (varsayılan 2), sonra bir kez runner seviyesinde bekle-dene, sonra null.
+- 429 ve 5xx: SDK retry (varsayılan 2), sonra runner seviyesinde artan beklemelerle en çok 3 dakika, sonra null.
 - 400: null, hata metni log'a. Prompt veya şema hatasıdır, tekrar denemek anlamsız.
 - Schema parse iki kez başarısız: null, ham metin journal'a `raw` alanında.
 - AbortSignal: devam eden istek iptal, `status: 'skipped'`.
@@ -243,7 +243,7 @@ interface AgentRunner {
 - Şemalı ajan, uyumsuz ilk cevap: ikinci denemede doğru obje döner, `turns` 2 artar.
 - Araç hatası (dosya yok): `tool_result` `is_error: true` ile döner, ajan devam eder.
 - Bütçe aşımı ortada: AbortSignal tetiklenir, ajan skipped.
-- 40 tur sonra bitmedi: null, log'da "turn cap".
+- 40 tur sonra bitmedi: null, log'da "turn cap". Son turdan önce ajana elindekiyle cevap vermesi söylenir.
 
 ### 3.3 Script runtime (iskelet)
 - Sorumluluk: `meta` literal'ini parse et, host API'yi enjekte et, deterministik olmayan builtin'leri ez.

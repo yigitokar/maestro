@@ -8,6 +8,7 @@ import { ApiError, GoogleGenAI, type GoogleGenAIRequestOptions, type Interaction
 import { toStructuredOutputSchema } from './output-schema.js';
 import {
   Aborted,
+  MAX_RETRY_MS,
   parseJson,
   requestFailed,
   runSdkAgent,
@@ -59,7 +60,10 @@ export interface GeminiRunnerOptions {
   apiVersion?: string;
   maxTurns?: number;
   maxTokens?: number;
+  /** The first wait before a failed request is sent again. Default 5 seconds; it doubles from there. */
   retryDelayMs?: number;
+  /** How long a request that keeps failing for a passing reason is tried again. Default 3 minutes. */
+  maxRetryMs?: number;
   structuredMode?: StructuredMode;
   /** Whether to store interactions server-side. Defaults to `false` so client-side history stays self-contained. */
   store?: boolean;
@@ -149,7 +153,7 @@ function isAbortError(e: unknown, signal: AbortSignal): boolean {
   return false;
 }
 
-/** 429, 5xx, and transient connection/network failures: retried once by the runner. */
+/** 429, 5xx, and transient connection/network failures: retried by the runner. */
 function isTransient(e: unknown): boolean {
   if (e instanceof Error && (e.name === 'AbortError' || e.name === 'APIUserAbortError')) return false;
   const status = errorStatus(e);
@@ -203,6 +207,7 @@ export class GeminiRunner implements AgentRunner {
   readonly maxTokens: number;
   readonly maxRequestTokens: number;
   readonly retryDelayMs: number;
+  readonly maxRetryMs: number;
   readonly structuredMode: StructuredMode;
   readonly store: boolean;
 
@@ -216,6 +221,7 @@ export class GeminiRunner implements AgentRunner {
     this.maxTokens = opts.maxTokens ?? LIMITS.maxTokensPerTurn;
     this.maxRequestTokens = sdkRequestLimit(this.maxTokens);
     this.retryDelayMs = opts.retryDelayMs ?? 5_000;
+    this.maxRetryMs = opts.maxRetryMs ?? MAX_RETRY_MS;
     this.structuredMode = opts.structuredMode ?? 'two-stage';
     this.store = opts.store ?? false;
   }
@@ -300,13 +306,13 @@ export class GeminiRunner implements AgentRunner {
     };
     return {
       append: (text) => history.push(userStep(text)),
-      respond: async () => {
+      respond: async (_turns, maxTokens) => {
         const response = await client.interactions
           .create(
             {
               ...base,
               input: [...history],
-              generation_config: { ...config, max_output_tokens: this.maxTokens },
+              generation_config: { ...config, max_output_tokens: maxTokens },
               ...(ctx.mode === 'single-stage' && req.schema
                 ? { response_format: responseFormatFor(req.schema) }
                 : {}),

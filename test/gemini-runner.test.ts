@@ -454,7 +454,7 @@ describe('GeminiRunner execution', () => {
     expect(result).toMatchObject({ status: 'skipped', error: 'aborted', turns: 1, result: null });
   });
 
-  it('retries once on transient 429/5xx errors and fails cleanly on 400', async () => {
+  it('retries transient 429/5xx errors and fails cleanly on 400', async () => {
     const err429 = Object.assign(new Error('rate limited'), { status: 429 });
     const { client } = makeMockClient([
       err429,
@@ -469,7 +469,7 @@ describe('GeminiRunner execution', () => {
     const res = await runner.run(req);
     expect(res.status).toBe('ok');
     expect(res.result).toBe('recovered');
-    expect(logs.some((l) => l.includes('429') && l.includes('retrying once'))).toBe(true);
+    expect(logs.some((l) => l.includes('429') && l.includes('retrying in'))).toBe(true);
 
     const err400 = Object.assign(new Error('bad schema'), { status: 400 });
     const { client: client2, calls: calls2 } = makeMockClient([err400]);

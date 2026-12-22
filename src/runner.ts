@@ -10,8 +10,10 @@ import type { BetaRunnableTool } from '@anthropic-ai/sdk/lib/tools/BetaRunnableT
 import { toStructuredOutputSchema } from './output-schema.js';
 import {
   Aborted,
+  MAX_RETRY_MS,
   parseJson,
   requestFailed,
+  retryAfterMs,
   runSdkAgent,
   type SdkContext,
   type SdkSession,
@@ -69,7 +71,10 @@ export interface AnthropicRunnerOptions {
   client?: Anthropic;
   maxTurns?: number;
   maxTokens?: number;
+  /** The first wait before a failed request is sent again. Default 5 seconds; it doubles from there. */
   retryDelayMs?: number;
+  /** How long a request that keeps failing for a passing reason is tried again. Default 3 minutes. */
+  maxRetryMs?: number;
   structuredMode?: StructuredMode;
 }
 
@@ -94,7 +99,7 @@ function isAbortError(e: unknown, signal: AbortSignal): boolean {
   return signal.aborted || e instanceof Anthropic.APIUserAbortError || e instanceof Aborted;
 }
 
-/** 429, 5xx (incl. 529) and connection errors: retried by the SDK, then once more by the runner. */
+/** 429, 5xx (incl. 529) and connection errors: retried by the SDK, then with longer waits by the runner. */
 function isTransient(e: unknown): boolean {
   if (e instanceof Anthropic.APIUserAbortError) return false;
   if (e instanceof Anthropic.APIConnectionError) return true;
@@ -111,12 +116,17 @@ function errorText(e: unknown): string {
   return `error: ${e instanceof Error ? e.message : String(e)}`;
 }
 
-/** A transcript cut off by max_tokens may end in an incomplete tool_use; drop those blocks before continuing. */
+const isToolUse = (b: { type: string }) => b.type === 'tool_use' || b.type === 'server_tool_use';
+
+/**
+ * A transcript cut off by max_tokens may end in an incomplete tool_use, or in a reply without any content:
+ * the API accepts neither, so both are dropped before continuing.
+ */
 function withoutDanglingToolUse(messages: MessageParam[]): MessageParam[] {
   const last = messages[messages.length - 1];
   if (last?.role !== 'assistant' || typeof last.content === 'string') return messages;
-  const content = last.content.filter((b) => b.type !== 'tool_use' && b.type !== 'server_tool_use');
-  if (content.length === last.content.length) return messages;
+  const content = last.content.filter((b) => !isToolUse(b));
+  if (content.length === last.content.length && content.length > 0) return messages;
   const head = messages.slice(0, -1);
   return content.length > 0 ? [...head, { ...last, content }] : head;
 }
@@ -139,6 +149,7 @@ export class AnthropicRunner implements AgentRunner {
   /** Largest max_tokens of any single request: the raised stage-2 retry (spec 3.5 max_tokens_per_turn). */
   readonly maxRequestTokens: number;
   readonly retryDelayMs: number;
+  readonly maxRetryMs: number;
   readonly structuredMode: StructuredMode;
 
   constructor(opts: AnthropicRunnerOptions = {}) {
@@ -147,6 +158,7 @@ export class AnthropicRunner implements AgentRunner {
     this.maxTokens = opts.maxTokens ?? LIMITS.maxTokensPerTurn;
     this.maxRequestTokens = sdkRequestLimit(this.maxTokens);
     this.retryDelayMs = opts.retryDelayMs ?? 5_000;
+    this.maxRetryMs = opts.maxRetryMs ?? MAX_RETRY_MS;
     this.structuredMode = opts.structuredMode ?? 'two-stage';
   }
 
@@ -161,6 +173,7 @@ export class AnthropicRunner implements AgentRunner {
       supportsPdf: false,
       isAbortError,
       isTransient,
+      retryAfter: (e) => (e instanceof Anthropic.APIError ? retryAfterMs(e.headers) : undefined),
       errorText,
       open: (ctx) => this.#session(req, ctx),
     });
@@ -189,40 +202,55 @@ export class AnthropicRunner implements AgentRunner {
           : {};
     const user = (content: string): MessageParam => ({ role: 'user', content });
     let messages: MessageParam[] = [user(req.prompt)];
-    const toTurn = (message: BetaMessage) => {
+    // A request with a raised max_tokens needs its own limit: the SDK refuses to guess one.
+    const options = (maxTokens: number) =>
+      maxTokens > this.maxTokens
+        ? { signal: req.signal, timeout: Math.max(600_000, (3_600_000 * maxTokens) / 128_000) }
+        : { signal: req.signal };
+    const failureOf = (message: BetaMessage) => {
       const d = message.stop_details;
-      return {
-        text: textOf(message),
-        stop: `stop: ${message.stop_reason}`,
-        truncated: message.stop_reason === 'max_tokens',
-        tools: message.stop_reason === 'tool_use',
-        failure:
-          message.stop_reason === 'refusal'
-            ? {
-                error: 'refusal',
-                message: `refusal (category: ${d?.category ?? 'none'})${d?.explanation ? `: ${d.explanation}` : ''}`,
-              }
-            : undefined,
-      };
+      switch (message.stop_reason) {
+        case 'refusal':
+          return {
+            error: 'refusal',
+            message: `refusal (category: ${d?.category ?? 'none'})${d?.explanation ? `: ${d.explanation}` : ''}`,
+          };
+        case 'model_context_window_exceeded': {
+          const error = 'context window full: the reply was cut off and cannot be continued';
+          return { error, message: error };
+        }
+        default:
+          return undefined;
+      }
     };
+    const toTurn = (message: BetaMessage) => ({
+      text: textOf(message),
+      stop: `stop: ${message.stop_reason}`,
+      truncated: message.stop_reason === 'max_tokens',
+      cutTool: message.stop_reason === 'max_tokens' && message.content.some(isToolUse),
+      tools: message.stop_reason === 'tool_use',
+      // Models after Claude 5.5 end like this; the SDK's types do not have it yet.
+      discarded: (message.stop_reason as string | null) === 'schema_enforcement_failed',
+      failure: failureOf(message),
+    });
 
     return {
       append: (text) => messages.push(user(text)),
-      respond: async (remaining) => {
+      respond: async (turns, maxTokens) => {
         const runner = client.beta.messages.toolRunner(
           {
             model: req.model,
-            max_tokens: this.maxTokens,
+            max_tokens: maxTokens,
             system: cachedSystem(ctx.system),
             messages,
             tools: runnable,
             // Automatic breakpoint follows the transcript, in addition to the shared system prefix.
             cache_control: EPHEMERAL,
-            max_iterations: remaining,
+            max_iterations: turns,
             thread: false,
             ...outputConfig,
           },
-          { signal: req.signal },
+          options(maxTokens),
         );
         let last: BetaMessage | undefined;
         try {
@@ -250,8 +278,10 @@ export class AnthropicRunner implements AgentRunner {
         }
         if (!last) throw new Error('tool loop produced no message');
         messages = [...runner.params.messages];
-        if (last.stop_reason === 'max_tokens') messages = withoutDanglingToolUse(messages);
-        return toTurn(last);
+        const turn = toTurn(last);
+        if (turn.truncated) messages = withoutDanglingToolUse(messages);
+        if (turn.discarded && messages.at(-1)?.role === 'assistant') messages.pop();
+        return turn;
       },
       format: async (maxTokens, instructions) => {
         const response = await client.beta.messages
@@ -267,10 +297,7 @@ export class AnthropicRunner implements AgentRunner {
               ...(apiTools.length ? { tools: apiTools, tool_choice: { type: 'none' as const } } : {}),
               output_config: { format: format!, ...(req.effort ? { effort: req.effort } : {}) },
             },
-            // With raised max_tokens, give the SDK its expected-time estimate for a non-streaming call.
-            maxTokens > this.maxTokens
-              ? { signal: req.signal, timeout: Math.max(600_000, (3_600_000 * maxTokens) / 128_000) }
-              : { signal: req.signal },
+            options(maxTokens),
           )
           .catch(requestFailed);
         return { ...toTurn(response), usage: response.usage, parsed: response.parsed_output };

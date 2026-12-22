@@ -9,6 +9,7 @@ import {
   SUBMIT_REMINDER_MESSAGE,
   SUBMIT_RESULT_TOOL_NAME,
 } from '../src/runner.js';
+import { CUT_OFF_MESSAGE } from '../src/sdk-loop.js';
 import type { RunRequest } from '../src/types.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -127,7 +128,7 @@ describe.each(['Anthropic', 'OpenAI'])('%s board notices', (provider) => {
 
   it.each(['do', ''])('keeps the continuation request focused after the prefix "%s"', async (prefix) => {
     const bodies = await exercise([{ truncated: prefix }, 'done'.slice(prefix.length)], 0);
-    expect(bodies[1]).toContain(CONTINUE_MESSAGE);
+    expect(bodies[1]).toContain(prefix ? CONTINUE_MESSAGE : CUT_OFF_MESSAGE);
   });
 
   it('does not mix a board hint into the one allowed submission reminder', async () => {
