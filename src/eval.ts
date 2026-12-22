@@ -76,7 +76,7 @@ export interface ModelPrice {
 /** Reference snapshot in USD per million tokens. The `prices` option overrides entries by model ID. */
 export const MODEL_PRICES: Record<string, ModelPrice> = {
   'claude-fable-5-2': { input: 8, cacheWrite: 10, cacheRead: 0.2, output: 40 },
-  'claude-fable-5-1': { input: 10, output: 50 },
+  'claude-fable-5-1': { input: 10, cacheWrite: 12.5, cacheRead: 0.25, output: 50 },
   'claude-fable-5': { input: 10, output: 50 },
   'claude-opus-5-6': { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 },
   'claude-opus-5-5': { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 },
@@ -88,6 +88,7 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
   'claude-sonnet-5-5': { input: 2, cacheWrite: 2.5, cacheRead: 0.1, output: 10 },
   'claude-sonnet-5': { input: 2, output: 10 },
   'claude-sonnet-4-6': { input: 3, output: 15 },
+  // For prompts up to 100,000 tokens; above that every price is five times as high.
   'claude-haiku-5-5': { input: 0.1, cacheWrite: 0.125, cacheRead: 0.01, output: 0.5 },
   'claude-haiku-4-5': { input: 1, output: 5 },
   'gemini-4-carbon': { input: 4, cacheWrite: 4, cacheRead: 0.2, output: 20 },

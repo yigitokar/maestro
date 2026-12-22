@@ -68,6 +68,8 @@ describe('eval helpers', () => {
     const usage = { input_tokens: 1_000_000, output_tokens: 100_000, cache_read_input_tokens: 500_000 };
     expect(estimateCostUsd(usage, 'claude-sonnet-5-5')).toBeCloseTo(3.05, 4);
     expect(estimateCostUsd(usage, 'google/gemini-4-hydrogen')).toBeCloseTo(2.2875, 4);
+    const read = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 1_000_000 };
+    expect(estimateCostUsd(read, 'claude-fable-5-1')).toBeCloseTo(0.25, 4);
     expect(estimateCostUsd(usage, 'unknown-local-model')).toBeNull();
   });
 });
