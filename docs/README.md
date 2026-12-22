@@ -40,3 +40,4 @@ These are the project's working documents. They are written in Turkish.
 - [spec.md](spec.md): the design and its contracts.
 - [decisions.md](decisions.md): choices made where the spec was open, with the measurements behind them.
 - [eval.md](eval.md): how the review workflow is evaluated.
+- [builtin-comparison.md](builtin-comparison.md): how Megaswarm compares with Claude Code's built-in Workflow tool.
