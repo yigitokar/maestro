@@ -102,7 +102,7 @@ const result = await agent('Add input validation to src/cli.ts and commit it.', 
 What Megaswarm does for an isolated agent that has a write tool:
 
 1. Creates a git worktree under `.megaswarm/worktrees/` on a new branch `wf/<runId>/<label>`.
-2. Runs the agent there. It cannot touch your checkout.
+2. Runs the agent there. `write_file` and `edit_file` refuse paths outside it. `shell` starts in it but is not confined to it: a command that names another path can change files there. Codex agents have the sandbox of Codex instead, which allows writes only in the worktree and in temporary folders.
 3. When the agent finishes, checks in git that the branch exists, the worktree is clean and there is at least one new commit.
 4. Adds `branchName` to the agent's result, so your script can hand the branch to a coordinator.
 
