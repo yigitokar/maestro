@@ -31,16 +31,30 @@ export function runProcess(
     const out = { stdout: '', stderr: '' };
     let timedOut = false;
     let truncated = false;
-    // The streams go too: a background process the command left behind can hold them open.
+    // A background process that the command left behind can hold the streams open, and this process would
+    // live as long as that one.
+    const closeStreams = () => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    };
     const stop = () => {
-      child.stdout.destroy();
-      child.stderr.destroy();
+      closeStreams();
       child.kill('SIGTERM');
     };
     const timer = setTimeout(() => {
-      timedOut = true;
+      // After its exit the command was in time, and only such a background process is left.
+      timedOut = child.exitCode === null && child.signalCode === null;
       stop();
     }, opts.timeout);
+    // Before the streams are used: where too many files are open there are none, only this event.
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      clearTimeout(timer);
+      closeStreams();
+      if (error.name === 'AbortError') reject(new Error('aborted'));
+      else if (error.code === 'ENOENT') reject(new Error(`command not found: ${file}`));
+      else reject(new Error(`cannot run ${file}: ${error.message}`));
+    });
+    if (!child.stdout) return;
     for (const name of ['stdout', 'stderr'] as const) {
       child[name].setEncoding('utf8');
       child[name].on('data', (chunk: string) => {
@@ -53,12 +67,6 @@ export function runProcess(
         }
       });
     }
-    child.on('error', (error: NodeJS.ErrnoException) => {
-      clearTimeout(timer);
-      if (error.name === 'AbortError') reject(new Error('aborted'));
-      else if (error.code === 'ENOENT') reject(new Error(`command not found: ${file}`));
-      else reject(new Error(`cannot run ${file}: ${error.message}`));
-    });
     child.on('close', (code) => {
       clearTimeout(timer);
       resolve({ ...out, code: truncated ? 0 : (code ?? 1), timedOut, truncated });
