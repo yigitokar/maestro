@@ -25,13 +25,14 @@ import { diffEvalRuns, formatEvalDiff, formatEvalSummary, listEvalRecords, runEv
 import { EVENT_LOG_FILE } from './event-log.js';
 import { GatewayRunner } from './gateway-runner.js';
 import { GeminiRunner } from './gemini-runner.js';
-import { formatInspectMarkdown, inspectRun } from './inspect.js';
+import { formatInspectMarkdown, inspectRun, summarizeRun } from './inspect.js';
 import { gc } from './isolation.js';
 import { readEntries, readResultBlob, readTrace } from './journal.js';
 import { serveMcp } from './mcp.js';
 import { OpenAIRunner } from './openai-runner.js';
 import { attachTerminalProgress, formatLiveAgent, type ProgressStream } from './progress.js';
 import { defaultModelRoute, RoutingRunner } from './routing-runner.js';
+import { errorText, runErrorText } from './run-error.js';
 import { AnthropicRunner, type StructuredMode } from './runner.js';
 import { parseScript } from './runtime.js';
 import { resolveStateDir } from './state-dir.js';
@@ -574,9 +575,15 @@ async function followRun(
     io.stdout.write(
       `${discussion === 'text' ? formatDiscussion(value) : JSON.stringify(value ?? null, null, 2)}\n`,
     );
+    const summary = await summarizeRun(handle.runDir, handle.runId);
+    if (summary?.warning) {
+      io.stderr.write(
+        `megaswarm: ${summary.warning}\n  details: megaswarm inspect ${handle.runId} --compact\n`,
+      );
+    }
     return 0;
   } catch (e) {
-    io.stderr.write(`megaswarm: ${command} ${handle.runId} failed: ${errorText(e)}\n`);
+    io.stderr.write(`megaswarm: ${command} ${handle.runId} failed: ${runErrorText(e)}\n`);
     if (!(e instanceof MegaswarmError && e.code === 'run_mode_mismatch')) writeResumeHint(p, io, handle);
     return 1;
   } finally {
@@ -1229,11 +1236,6 @@ function indent(text: string): string {
     .split('\n')
     .map((l) => `  ${l}`)
     .join('\n');
-}
-
-function errorText(e: unknown): string {
-  const m = (e as { message?: unknown } | null)?.message;
-  return typeof m === 'string' ? m : String(e);
 }
 
 function invokedAsBin(): boolean {

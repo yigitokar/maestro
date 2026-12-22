@@ -76,7 +76,10 @@ return patched;`;
     expect(report.upstream.map((u) => u.label)).toEqual(['ingest:alpha']);
     expect(report.status).toBe('failed');
     expect(report.degraded).toBe(false);
-    expect(report.outcome).toEqual({ ok: false, error: 'patch:auth failed' });
+    expect(report.outcome).toEqual({
+      ok: false,
+      error: expect.stringMatching(/^patch:auth failed \(at script\.js:13:\d+\)$/),
+    });
     expect(report.stats).toMatchObject({ totalAgents: 3, ok: 2, null: 1, skipped: 0 });
     expect(report.overview).toBeUndefined(); // omitted in compact failure mode
 

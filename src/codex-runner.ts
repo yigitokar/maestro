@@ -94,6 +94,8 @@ const BRIDGE_MCP_SERVER = 'megaswarm_tools';
 const MCP_LIST_TIMEOUT_MS = 15_000;
 /** How long one listing of the user's MCP servers is reused; a long-lived runner then notices changes. */
 const MCP_LIST_TTL_MS = 5 * 60_000;
+/** After Codex reports its usage limit, agents are refused this long before one may try again. */
+const USAGE_LIMIT_PAUSE_MS = 60_000;
 // Stand-ins for a switched-off server's transport. Codex never starts or contacts a disabled server.
 const DISABLED_MCP_COMMAND = 'megaswarm-disabled';
 const DISABLED_MCP_URL = 'http://megaswarm-disabled.invalid';
@@ -210,6 +212,8 @@ class RunState {
   finalText = '';
   error?: string;
   turnFailure?: string;
+  /** The turn failed because the account's usage limit is reached, so another agent would fail too. */
+  usageLimited = false;
 
   constructor(
     private readonly req: RunRequest,
@@ -263,8 +267,13 @@ class RunState {
         });
       }
     } else if (event.type === 'turn.failed' || event.type === 'error') {
-      const message = object(event.error)?.message ?? event.message ?? event.error;
+      const info = object(event.error);
+      const message = info?.message ?? event.message ?? event.error;
       const error = typeof message === 'string' ? message : String(event.type);
+      // The app-server names the kind of error (CodexErrorInfo); `codex exec` sends only the text.
+      this.usageLimited =
+        info?.codexErrorInfo === 'usageLimitExceeded' ||
+        (info?.codexErrorInfo == null && /\busage limit\b/i.test(error));
       if (event.type === 'error') this.error = error;
       else {
         this.completed = false;
@@ -295,6 +304,11 @@ export class CodexRunner implements AgentRunner {
   /** The latest listing of the user's MCP servers, shared by every agent that starts within its lifetime. */
   private mcpDisable: { at: number; args: Promise<string[]> } | undefined;
   private mcpListFailureLogged = false;
+  /**
+   * Reached usage limits by model ('' is the configuration default), because Codex also has limits of a
+   * single model. Entries expire: in the MCP server this runner outlives a run.
+   */
+  private readonly usageLimits = new Map<string, { until: number; error: string }>();
 
   constructor(private readonly opts: CodexRunnerOptions = {}) {}
 
@@ -363,6 +377,9 @@ export class CodexRunner implements AgentRunner {
     const model = this.opts.model ?? (req.model.startsWith('claude-') ? undefined : req.model);
     const st = new RunState(req, model);
     if (req.signal.aborted) return st.done(null, 'skipped', { error: 'aborted' });
+    const limit = this.usageLimits.get(model ?? '');
+    if (limit && Date.now() < limit.until)
+      return st.done(null, 'null', { error: `not started, Codex usage limit: ${limit.error}` });
     let tempDir: string | undefined;
     let bridge: CodexToolBridge | undefined;
     try {
@@ -504,8 +521,22 @@ export class CodexRunner implements AgentRunner {
           : !st.completed
             ? `${transport} returned no ${live ? 'turn/completed' : 'turn.completed'} event`
             : undefined);
-      if (processError !== undefined)
+      if (processError !== undefined) {
+        if (st.usageLimited) {
+          const known = this.usageLimits.get(model ?? '');
+          if (!known || Date.now() >= known.until) {
+            req.log(
+              `Codex usage limit reached${model ? ` for ${model}` : ''}; no Codex agent is started ` +
+                `on it for the next ${USAGE_LIMIT_PAUSE_MS / 1000} seconds`,
+            );
+          }
+          this.usageLimits.set(model ?? '', {
+            until: Date.now() + USAGE_LIMIT_PAUSE_MS,
+            error: processError,
+          });
+        }
         return st.done(null, 'null', { error: processError, ...(text ? { raw: text } : {}) });
+      }
 
       let result: unknown = text;
       if (req.schema) {

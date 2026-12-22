@@ -10,7 +10,7 @@ import { type BoardHistory, recordBoardEvent } from './board-history.js';
 import { readCallOrder } from './call-order.js';
 import type { EventLogLine } from './event-log.js';
 import { readEntries, readFailureInput, readResultBlob, readTrace } from './journal.js';
-import type { Entry, EntryStatus, LiveAgentStatus, TraceToolCall, Usage } from './types.js';
+import type { DroppedSlot, Entry, EntryStatus, LiveAgentStatus, TraceToolCall, Usage } from './types.js';
 import { addUsage, cacheReadRatio, totalInput } from './usage.js';
 import { readEventLines } from './viz.js';
 import { type PersistedOutcome, readOutcome } from './workflow.js';
@@ -89,12 +89,23 @@ export interface InspectedBoard extends BoardHistory {
   posts: Array<BoardHistory['posts'][number] & { truncated?: true }>;
 }
 
+/** Agents, or parallel()/pipeline() slots, that were lost for the same reason. */
+export interface RunFailure {
+  /** The error of the first one. Errors that differ only in numbers and request ids are one reason. */
+  reason: string;
+  count: number;
+  /** Up to 8 agents (label, or `#index` without one) or slots ("parallel slot 3"). */
+  where: string[];
+}
+
 export interface InspectReport {
   runId: string;
   name?: string;
   status: 'done' | 'failed' | 'running';
-  /** True when outcome is ok but one or more agents ended null or skipped. */
+  /** True when the outcome is ok but an agent ended null or skipped, or a slot was dropped. */
   degraded: boolean;
+  /** One sentence for a reader who sees only the result; set when `degraded`. */
+  warning?: string;
   compact: boolean;
   full?: boolean;
   model?: string;
@@ -115,7 +126,20 @@ export interface InspectReport {
     inputTokens: number;
     outputTokens: number;
     promptCacheRatio: number | null;
+    /** parallel()/pipeline() slots of the latest attempt that are null because their code threw. */
+    droppedSlots: number;
+    /** Wall-clock time of the latest attempt; absent while it has no end. */
+    durationMs?: number;
   };
+  /** Why agents and slots of the latest attempt were lost, most frequent first (at most 5 reasons). */
+  failures: RunFailure[];
+  /**
+   * The latest log() lines and run-level notices of the latest attempt, oldest first. Lines about one
+   * agent or slot are left out (`failures` has their reasons) unless `full` is set.
+   */
+  logs: string[];
+  /** Earlier log lines that did not fit in `logs`. */
+  omittedLogs?: number;
   /** Selected nodes (failed nodes by default in compact mode, or the explicitly targeted node). */
   nodes: InspectedNode[];
   /** Relevant completed upstream nodes feeding into the failing/selected step(s). */
@@ -149,6 +173,56 @@ function previewField(text: string, limit: number): { text: string; truncated: b
     text: `${text.slice(0, head)}… [${tail - head} characters omitted; --full shows them] …${text.slice(tail)}`,
     truncated: true,
   };
+}
+
+const MAX_FAILURE_REASONS = 5;
+const MAX_FAILURE_PLACES = 8;
+const FAILURE_REASON_CHARS = 400;
+
+/** Log lines written before the `dropped` field existed name the slot only in their text. */
+function droppedSlot(ev: Extract<EventLogLine, { type: 'log' }>): DroppedSlot | undefined {
+  if (ev.dropped) return ev.dropped;
+  const old = /^(parallel|pipeline) (?:slot|item) (\d+) null: ([\s\S]*)$/.exec(ev.message);
+  return old
+    ? { where: old[1] as DroppedSlot['where'], index: Number(old[2]), error: old[3] as string }
+    : undefined;
+}
+
+function groupFailures(lost: Array<{ reason: string; where: string }>): RunFailure[] {
+  const groups = new Map<string, RunFailure>();
+  for (const { reason, where } of lost) {
+    const key = reason
+      .replace(/\breq_\w+/g, 'req')
+      .replace(/\b[0-9a-f]{8}[0-9a-f-]{8,}\b/gi, 'id')
+      .replace(/\d+/g, '0');
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { reason: truncateText(reason, FAILURE_REASON_CHARS).text, count: 1, where: [where] });
+    } else {
+      group.count++;
+      if (group.where.length < MAX_FAILURE_PLACES) group.where.push(where);
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count).slice(0, MAX_FAILURE_REASONS);
+}
+
+/** A result with holes looks like a result without findings, so say in words that something is missing. */
+function degradedWarning(stats: InspectReport['stats'], failures: RunFailure[]): string {
+  const lostAgents = stats.null + stats.skipped;
+  const slots =
+    stats.droppedSlots > 0
+      ? `${stats.droppedSlots} parallel()/pipeline() ${stats.droppedSlots === 1 ? 'slot was' : 'slots were'} dropped`
+      : undefined;
+  const reason = failures[0] ? ` Most common reason: ${failures[0].reason}` : '';
+  if (stats.totalAgents === 0) return `No agent ran: ${slots}.${reason}`;
+  if (stats.ok === 0) return `No agent succeeded (0 of ${stats.totalAgents}).${reason}`;
+  const parts = [
+    ...(lostAgents > 0
+      ? [`${lostAgents} of ${stats.totalAgents} agents ${lostAgents === 1 ? 'has' : 'have'} no result`]
+      : []),
+    ...(slots ? [slots] : []),
+  ];
+  return `The result may be incomplete: ${parts.join(' and ')}.${reason}`;
 }
 
 function stringifyCompact(value: unknown): string {
@@ -204,6 +278,8 @@ function parseEventMetadata(events: EventLogLine[]) {
   const endedIds = new Set<number>();
   const starts = new Map<string, Extract<EventLogLine, { type: 'agent_start' }>>();
   const cachedInLastAttempt = new Set<string>();
+  const logs: Array<{ text: string; about: 'run' | 'agent' | 'slot' }> = [];
+  const dropped: DroppedSlot[] = [];
 
   for (let i = 0; i < events.length; i++) {
     const ev = events[i]!;
@@ -248,6 +324,13 @@ function parseEventMetadata(events: EventLogLine[]) {
       }
     } else if (ev.type === 'agent_status') {
       live.set(ev.agent.id, ev.agent);
+    } else if (ev.type === 'log' && inLastAttempt) {
+      const slot = droppedSlot(ev);
+      if (slot) dropped.push(slot);
+      logs.push({
+        text: ev.group ? `[${ev.group}] ${ev.message}` : ev.message,
+        about: slot ? 'slot' : ev.agentId !== undefined ? 'agent' : 'run',
+      });
     }
   }
 
@@ -258,6 +341,9 @@ function parseEventMetadata(events: EventLogLine[]) {
     dryRun: lastStart?.dryRun ?? firstStart?.dryRun,
     lastStartIdx,
     endEvent,
+    logs,
+    dropped,
+    durationMs: lastStart && endEvent ? Math.max(0, endEvent.t - lastStart.t) : undefined,
     promptByKey,
     liveAgents: [...live.values()],
     journalCacheHits,
@@ -411,7 +497,22 @@ export async function inspectRun(
   }
 
   const failedRows = latestRows.filter((r) => r.status !== 'ok');
-  const degraded = status === 'done' && failedRows.length > 0;
+  const degraded = status === 'done' && (failedRows.length > 0 || evMeta.dropped.length > 0);
+  const failures = groupFailures([
+    ...failedRows.map((r) => ({
+      reason: r.error ?? (r.status === 'skipped' ? 'skipped' : 'no reason recorded'),
+      where: r.label ?? `#${r.index}`,
+    })),
+    ...evMeta.dropped.map((slot) => ({
+      reason: slot.error,
+      where: `${slot.where} ${slot.where === 'parallel' ? 'slot' : 'item'} ${slot.index}`,
+    })),
+  ]);
+  const allLogs = evMeta.logs.filter((line) => opts.full || line.about === 'run');
+  const logLimit = opts.full ? Infinity : compact ? 20 : 100;
+  const logs = allLogs
+    .slice(-logLimit)
+    .map((line) => (opts.full ? line.text : truncateText(line.text, compact ? 300 : 1_000).text));
 
   let targetRows: Entry[];
   if (opts.selector !== undefined) {
@@ -621,12 +722,27 @@ export async function inspectRun(
     if (cut.truncated) reportOutcome = { ok: true, result: cut.text, resultTruncated: true };
   }
 
+  const stats: InspectReport['stats'] = {
+    totalAgents: evMeta.lastStartIdx >= 0 ? evMeta.starts.size : latestRows.length,
+    ok: okCount,
+    null: nullCount,
+    skipped: skippedCount,
+    journalCacheHits: evMeta.journalCacheHits,
+    liveCalls: evMeta.liveCalls,
+    inputTokens: totalInput(totalUsage),
+    outputTokens: totalUsage.output_tokens,
+    promptCacheRatio: cacheReadRatio(totalUsage),
+    droppedSlots: evMeta.dropped.length,
+    ...(evMeta.durationMs !== undefined ? { durationMs: evMeta.durationMs } : {}),
+  };
+
   return {
     ...(firstFailureReplaySelector !== undefined ? { firstFailureReplaySelector } : {}),
     runId,
     ...(evMeta.name !== undefined ? { name: evMeta.name } : {}),
     status,
     degraded,
+    ...(degraded ? { warning: degradedWarning(stats, failures) } : {}),
     compact,
     ...(opts.full ? { full: true } : {}),
     ...(typeof runMeta?.model === 'string'
@@ -644,23 +760,32 @@ export async function inspectRun(
     ...(reportOutcome !== undefined ? { outcome: reportOutcome } : {}),
     ...(argsPreview !== undefined ? { argsPreview } : {}),
     ...(argsTruncated ? { argsTruncated: true } : {}),
-    stats: {
-      totalAgents: evMeta.lastStartIdx >= 0 ? evMeta.starts.size : latestRows.length,
-      ok: okCount,
-      null: nullCount,
-      skipped: skippedCount,
-      journalCacheHits: evMeta.journalCacheHits,
-      liveCalls: evMeta.liveCalls,
-      inputTokens: totalInput(totalUsage),
-      outputTokens: totalUsage.output_tokens,
-      promptCacheRatio: cacheReadRatio(totalUsage),
-    },
+    stats,
+    failures,
+    logs,
+    ...(allLogs.length > logs.length ? { omittedLogs: allLogs.length - logs.length } : {}),
     nodes,
     upstream,
     ...(overview ? { overview } : {}),
     ...(boards.length ? { boards } : {}),
     ...(evMeta.liveAgents.length > 0 ? { liveAgents: evMeta.liveAgents } : {}),
   };
+}
+
+export type RunSummary = Pick<InspectReport, 'degraded' | 'warning' | 'stats' | 'failures' | 'logs'>;
+
+/**
+ * What a reader needs beside a settled run's result to know whether to trust it. Undefined when the run
+ * left no readable files: a missing summary must never hide the result itself.
+ */
+export async function summarizeRun(runDir: string, runId: string): Promise<RunSummary | undefined> {
+  try {
+    const report = await inspectRun(runDir, runId, { compact: true, maxUpstream: 0 });
+    const { degraded, warning, stats, failures, logs } = report;
+    return { degraded, ...(warning !== undefined ? { warning } : {}), stats, failures, logs };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Renders an `InspectReport` as minimal, high-signal Markdown suited for coding-agent context windows. */
@@ -693,6 +818,7 @@ export function formatInspectMarkdown(report: InspectReport): string {
   }
   lines.push(`- ${metaParts.join(' · ')}`);
 
+  if (report.warning) lines.push(`- **warning:** ${report.warning}`);
   if (report.outcome) {
     if (report.outcome.ok) {
       const preview = report.outcome.resultTruncated
@@ -739,6 +865,21 @@ export function formatInspectMarkdown(report: InspectReport): string {
       const activity = a.progress?.summary ? ` — ${a.progress.summary}` : '';
       lines.push(`- \`#${a.id} ${name}\` [${a.state}, ${a.turns} turns]${activity}`);
     }
+  }
+
+  // One failed agent is described in full below; anything more is easier to read by reason first.
+  if (report.stats.droppedSlots > 0 || report.failures.reduce((sum, f) => sum + f.count, 0) > 1) {
+    lines.push('', '## Why agents and slots were lost');
+    for (const f of report.failures) {
+      const more = f.count > f.where.length ? `, +${f.count - f.where.length} more` : '';
+      lines.push(`- ${f.count} × ${f.reason} (${f.where.join(', ')}${more})`);
+    }
+  }
+
+  if (report.logs.length > 0) {
+    const total = report.logs.length + (report.omittedLogs ?? 0);
+    lines.push('', `## Log (${report.omittedLogs ? `last ${report.logs.length} of ${total}` : total})`);
+    for (const line of report.logs) lines.push(`- ${line.replace(/\s*\n\s*/g, ' ')}`);
   }
 
   if (report.nodes.length > 0) {
@@ -807,7 +948,7 @@ export function formatInspectMarkdown(report: InspectReport): string {
         }
       }
     }
-  } else if (report.status === 'failed') {
+  } else if (report.status === 'failed' && report.stats.droppedSlots === 0) {
     lines.push('', '## Failure Summary');
     lines.push('No individual agent failed; the workflow script threw directly.');
   }
