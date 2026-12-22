@@ -338,7 +338,11 @@ describe('export', () => {
 
   // Run the viewer as shipped. The initial snapshot and the following poll deliberately
   // split the last agent_end from run_end, including a board with no posts.
-  function livePage(initial: object[], more: object = {}) {
+  function livePage(
+    initial: object[],
+    more: object = {},
+    next: object = { lines: [{ type: 'run_end', t: 501, ok: true }] },
+  ) {
     type Item = { className: string; textContent: string; title: string; children: Item[] };
     const elements: Item[] = [];
     function element() {
@@ -384,7 +388,7 @@ describe('export', () => {
       },
       fetch: async () => ({
         ok: true,
-        json: () => ({ lines: [{ type: 'run_end', t: 501, ok: true }], entries: [], offset: 120 }),
+        json: () => ({ lines: [], entries: [], offset: 120, ...next }),
       }),
       setTimeout() {},
     });
@@ -437,6 +441,18 @@ describe('export', () => {
     expect(last('board-feed')?.children[0]?.textContent).toBe('Waiting for the first post…');
     await new Promise((resolve) => setImmediate(resolve));
     expect(last('board-feed')?.children[0]?.textContent).toBe('No posts.');
+  });
+
+  it('shows an open page that the process of the run has died, although no line arrives', async () => {
+    const lines = [
+      { type: 'run_start', t: 0, name: 'w', runner: 'CodexRunner', model: 'm', phases: [], concurrency: 2 },
+      { type: 'agent_start', id: 0, key: 'k0', t: 1 },
+    ];
+    const { text } = livePage(lines, {}, { interrupted: true });
+    expect(text('status')).toBe('live');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(text('status')).toBe('✗ interrupted');
+    expect(text('banner')).toBe('This attempt stopped without writing its end record.');
   });
 
   it('recovers board membership and post markers from agent_end without a start event', () => {

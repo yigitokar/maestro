@@ -301,7 +301,7 @@ const SCRIPT = `
   var STATUS_TEXT = { queued: 'queued', running: 'running', ok: 'ok', null: 'null', skipped: 'skipped', cached: 'cached' };
   var state = {
     lines: [], offset: 0, entries: [], outcome: null, outcomeVersion: null, skew: 0, attempt: null, selected: null, selectedT0: null, selectedRow: null, zoomIndex: 0,
-    details: BOOT.details || {}, detailCache: {}, pollError: null, snapNow: null
+    details: BOOT.details || {}, detailCache: {}, pollError: null, snapNow: null, interrupted: false
   };
 
   function $(id) { return document.getElementById(id); }
@@ -1022,7 +1022,8 @@ const SCRIPT = `
         var changed =
           (snap.lines && snap.lines.length) ||
           snap.entries.length !== state.entries.length ||
-          (snap.outcomeVersion || null) !== state.outcomeVersion;
+          (snap.outcomeVersion || null) !== state.outcomeVersion ||
+          !!snap.interrupted !== state.interrupted;
         ingest(snap, snap.offset < state.offset);
         if (changed || hadError || running()) render();
       })
