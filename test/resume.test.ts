@@ -168,6 +168,23 @@ return { a, b, args };`;
     expect(r2.liveCalls).toBe(0);
   });
 
+  it('two paths that end in the same question get their own answers again', async () => {
+    const dir = await tmp();
+    // Calls with one prompt are told apart by their order, so a cached answer has to arrive when it always did.
+    const script = `${META()}const last = () => agent('are the tests green?');
+const one = async () => { await agent('find'); await null; await null; await null; return last(); };
+const other = async () => { await agent('fix'); await agent('review'); return last(); };
+return Promise.all([one(), other()]);`;
+    let n = 0;
+    const answer = (prompt: string) => ({ result: `${prompt} ${++n}`, delayMs: 5 });
+    const first = start(dir, { script, runner: new FakeRunner((req) => answer(req.prompt)) });
+    const answers = await first.handle.promise;
+    const runner = new FakeRunner();
+    const second = start(dir, { script, runner, resumeFromRunId: first.handle.runId });
+    expect(await second.handle.promise).toEqual(answers);
+    expect(runner.liveCalls).toBe(0);
+  });
+
   it('parallel 4 branches finishing A,C,B,D: resume serves all from cache in A,B,C,D order', async () => {
     const dir = await tmp();
     const delays: Record<string, number> = { A: 10, B: 120, C: 60, D: 180 };

@@ -145,6 +145,7 @@ messages.push({ role: 'user', content: [toToolResultBlock(toolUse.id, res)] });
 - `megaswarmToolDefinition()` returns the tool definition. Its description tells the model when a workflow is worth starting and when it is not.
 - `handleWorkflowToolCall()` validates the call, starts the run in the background and returns at once. A bad call returns `{ is_error: true, content }`; it does not throw.
 - The result arrives through `onComplete` as `{ ok: true, result }` or `{ ok: false, error }`.
+- A script can leave behind a promise of its own, such as `agent(...).then(...)`, that fails while nothing awaits it. Node ends a process for that. The CLI and the MCP server log it in the run and go on. In your own process you need an `unhandledRejection` handler for that.
 
 Runs started this way are controlled by id:
 

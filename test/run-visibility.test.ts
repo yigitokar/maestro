@@ -223,6 +223,25 @@ return r.filter(Boolean);`,
     expect(full.logs).toEqual(['scope: 2 files', 'pipeline item 1 null: bad shape']);
   });
 
+  it('counts an agent that failed once, and the slots that waited for it', async () => {
+    const cwd = await tmp(); // no git repository, so no worktree can be opened
+    const isolated = "{ label: 'fix', isolation: 'worktree' }";
+    const stats = async (body: string) => {
+      const handle = run({ cwd, runner: new FakeRunner(), script: `${META}${body}` });
+      await handle.promise;
+      return (await inspectRun(handle.runDir, handle.runId, { compact: true })).stats;
+    };
+    expect(
+      await stats(`return parallel([1, 2, 3].map((n) => () => agent('fix ' + n, ${isolated})));`),
+    ).toMatchObject({ null: 3, droppedSlots: 0 });
+    // The first of the three slots stands for the agent, so that three are missing in all.
+    expect(
+      await stats(`const fix = agent('fix', ${isolated});
+const reviews = await pipeline([1, 2, 3], () => fix, (r) => agent(r.branchName));
+return [...reviews, await agent('a'), await agent('b')];`),
+    ).toMatchObject({ ok: 2, null: 1, droppedSlots: 2 });
+  });
+
   it('reads the dropped slots of logs written before they were marked', async () => {
     const cwd = await tmp();
     const handle = run({ cwd, runner: new FakeRunner(), script: `${META}return agent('a');` });
@@ -320,6 +339,14 @@ describe('the position of a script error', () => {
     expect((await failsWith(`${META}\n\nawait agent('x', { tools: ['nope'] });`)).error).toMatch(
       /^unknown tool "nope".*\(at script\.js:4:7\)$/,
     );
+  });
+
+  it('is there however deep in a schema the mistake is', async () => {
+    let schema: object = { type: 'object', properties: {}, required: ['line'] };
+    for (let i = 0; i < 12; i++) schema = { type: 'object', properties: { inner: schema } };
+    const script = `${META}await agent('x');\nawait agent('y', { schema: ${JSON.stringify(schema)} });`;
+    expect((await failsWith(script)).error).toMatch(/^schema_invalid: .*\(at script\.js:3:7\)$/);
+    expect(Error.stackTraceLimit).toBe(new Function('return Error.stackTraceLimit')());
   });
 
   it('names the child file when a nested workflow fails', async () => {

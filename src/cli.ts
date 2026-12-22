@@ -39,7 +39,7 @@ import { serveMcp } from './mcp.js';
 import { OpenAIRunner } from './openai-runner.js';
 import { attachTerminalProgress, formatLiveAgent, type ProgressStream } from './progress.js';
 import { defaultModelRoute, RoutingRunner } from './routing-runner.js';
-import { errorText, runErrorText } from './run-error.js';
+import { errorText, noteStrayRejection, runErrorText } from './run-error.js';
 import { AnthropicRunner, type StructuredMode } from './runner.js';
 import { parseScript } from './runtime.js';
 import { resolveStateDir } from './state-dir.js';
@@ -125,7 +125,10 @@ export interface CliIO {
   stderr: ProgressStream;
   env: Record<string, string | undefined>;
   cwd: string;
-  /** Stop the run on SIGINT, SIGTERM and SIGHUP (default true only for the real process). */
+  /**
+   * Stop the run on SIGINT, SIGTERM and SIGHUP, and outlive a promise that a script forgets (default true
+   * only for the real process).
+   */
   handleSignals: boolean;
   /** The CLI entry point supplies the system browser launcher. */
   openBrowser?(url: string): void;
@@ -260,6 +263,8 @@ export async function main(argv: string[], ioOverrides: Partial<CliIO> = {}): Pr
     ...ioOverrides,
   };
   const [command, ...rest] = argv;
+  if (io.handleSignals && ['run', 'discuss', 'replay', 'eval', 'mcp'].includes(command ?? ''))
+    outliveStrayRejections(io);
   try {
     if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
       io.stdout.write(`${USAGE}\n`);
@@ -297,6 +302,24 @@ export async function main(argv: string[], ioOverrides: Partial<CliIO> = {}): Pr
     io.stderr.write(`megaswarm: ${errorText(e)}\n`);
     return 1;
   }
+}
+
+/**
+ * One script's forgotten promise must not end the process: it would take every other run of an MCP server with
+ * it. The handler is never removed, because the runs of a server are still closing when its client has gone.
+ */
+function outliveStrayRejections(io: CliIO): void {
+  process.on('unhandledRejection', (error, promise) => {
+    if (noteStrayRejection(error, promise)) return;
+    // An error of ours. The command can still finish and set its own exit code; if it cannot, this one stays.
+    process.exitCode = 1;
+    const stack = (error as { stack?: unknown } | null)?.stack;
+    io.stderr.write(
+      `megaswarm: unhandled rejection: ${typeof stack === 'string' ? stack : errorText(error)}\n`,
+    );
+  });
+  // The script awaited the promise after all. Without a listener Node prints a warning about that.
+  process.on('rejectionHandled', () => {});
 }
 
 interface ExecutionOptions {

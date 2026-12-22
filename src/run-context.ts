@@ -153,6 +153,16 @@ export class RunContext {
     this.controller.abort(this.fatal);
   }
 
+  /** The run was stopped or cannot go on. That rejects everything it has open, and its end says so. */
+  get halted(): boolean {
+    return this.stopped !== undefined || this.fatal !== undefined;
+  }
+
+  /** Nothing is recorded any more. */
+  get closed(): boolean {
+    return this.settled;
+  }
+
   throwIfStopped(): void {
     if (this.stopped) throw this.stopped.error;
   }
@@ -160,7 +170,8 @@ export class RunContext {
   assertRunning(): void {
     if (this.fatal) throw this.fatal;
     this.throwIfStopped();
-    if (this.finished || this.settled) throw new MegaswarmError('run has finished', 'run_stopped');
+    if (this.finished || this.settled)
+      throw new MegaswarmError('run has finished: the script ended before this call', 'run_stopped');
   }
 
   /** Stop admitting calls before cancelling abandoned work. Publish only after all appends settle. */

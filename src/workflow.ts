@@ -26,7 +26,7 @@ import { BOARD_INSTRUCTIONS, checkBoard } from './message-board.js';
 import { openObjects } from './output-schema.js';
 import { prepareReplaySeed, type ReplaySeed, type ReplaySpec, writeReplaySeed } from './replay.js';
 import { RunContext } from './run-context.js';
-import { errorText, locateRunError, runErrorText } from './run-error.js';
+import { errorText, locateRunError, runErrorText, scriptPosition } from './run-error.js';
 import { acquireRunWriter } from './run-writer.js';
 import { AnthropicRunner } from './runner.js';
 import {
@@ -273,6 +273,24 @@ export function run(opts: RunOptions): RunHandle {
     emitLog(message, group);
   };
 
+  /** Failures that the log has already. */
+  const told = new Set<unknown>();
+  /**
+   * Those of agents, which have a journal row each, with how many of these rows no slot stands for yet. Outside
+   * git all writers fail with one and the same error.
+   */
+  const ofAgents = new Map<unknown, number>();
+  /** Says a failure that no result shows. False when the run is over: then its log cannot take it. */
+  const sayLost = (error: unknown, call: string | undefined, group: string | undefined): boolean => {
+    if (told.has(error) || ofAgents.has(error) || ctx.halted) return true;
+    if (ctx.closed) return false;
+    told.add(error);
+    const what = call ? `${call}() failed` : 'a promise of the script failed while nothing awaited it';
+    const position = scriptPosition(error, scriptFiles);
+    warnOnce(`${what}: ${errorText(error)}${position ? ` (at ${position})` : ''}`, group);
+    return true;
+  };
+
   /** What agent() accepts but cannot do as it is written; without a word it would look done. */
   function checkOpts(o: AgentOpts, given: AgentOpts | undefined, group: string | undefined): void {
     if (o.isolation !== undefined && o.isolation !== 'worktree')
@@ -390,7 +408,8 @@ export function run(opts: RunOptions): RunHandle {
 
     const turnUsage: Usage = { input_tokens: 0, output_tokens: 0 };
     let res: RunResult | undefined;
-    let configurationError: MegaswarmError | undefined;
+    /** Goes on into the script, after the agent is on record like any other that failed. */
+    let thrown: { error: unknown } | undefined;
     let status: EntryStatus = 'null';
     let result: unknown = null;
     let error: string | undefined;
@@ -410,18 +429,17 @@ export function run(opts: RunOptions): RunHandle {
           preserveTip: !!board,
         });
       } catch (e) {
-        // Setup errors throw into the script. Publish the final status before agent_end.
-        lease.release(false);
-        await ctx.unregister(id);
-        emit({ type: 'agent_end', ...base, status: 'null', cached: false, usage: turnUsage });
-        throw e;
+        thrown = { error: e };
       }
     }
     try {
       const agentCwd = wt?.path ?? cwd;
       if (signal.aborted) {
+        thrown = undefined;
         status = 'skipped';
         error = abortText();
+      } else if (thrown) {
+        error = errorText(thrown.error);
       } else {
         try {
           // Step 5-6: the slot covers only the live runner call.
@@ -465,9 +483,8 @@ export function run(opts: RunOptions): RunHandle {
             status = 'skipped';
             error = abortText();
           } else {
-            // Record failures and release the slot and worktree before propagating a
-            // runner configuration error through parallel() or pipeline().
-            if (e instanceof MegaswarmError && isFatalScriptError(e)) configurationError = e;
+            // A configuration error of the runner is for parallel() or pipeline() to pass on.
+            if (e instanceof MegaswarmError && isFatalScriptError(e)) thrown = { error: e };
             status = 'null';
             error = errorText(e);
           }
@@ -558,7 +575,10 @@ export function run(opts: RunOptions): RunHandle {
     }
     emit(withDefined({ type: 'agent_end', ...base, status, cached: false, usage, model: sentModel }));
     ctx.throwIfStopped();
-    if (configurationError) throw configurationError;
+    if (thrown) {
+      ofAgents.set(thrown.error, (ofAgents.get(thrown.error) ?? 0) + 1);
+      throw thrown.error;
+    }
     return status === 'ok' ? copyValue(entry.result) : null;
   }
 
@@ -609,23 +629,23 @@ export function run(opts: RunOptions): RunHandle {
         frame.phase = title;
         emit(withDefined({ type: 'phase', runId, title, group: frame.group }));
       },
-      workflow: (ref, wfArgs) => {
-        // A sibling can throw synchronously before Promise.all sees this child. Observe rejection
-        // immediately, but return the original promise so an awaiting caller still sees the error.
-        const child = workflowHook(frame, ref, wfArgs);
-        child.catch(() => {});
-        return child;
-      },
+      workflow: (ref, wfArgs) => workflowHook(frame, ref, wfArgs),
       budget: budget!.view(),
       checkItems: (count, where) => scheduler!.checkItems(count, where),
       // spec Seviye 1: the script hears how many items dropped; Seviye 4 "No silent caps".
       onSwallowed: (where, index, err) => {
+        // The slot of an agent that failed is null, like that of any other agent without a result. Further
+        // slots with the same error waited for that agent, and are lost too.
+        const agents = ofAgents.get(err) ?? 0;
+        if (agents > 0) return void ofAgents.set(err, agents - 1);
+        told.add(err);
         const error = errorText(err);
         emitLog(`${where} ${where === 'parallel' ? 'slot' : 'item'} ${index} null: ${error}`, frame.group, {
           dropped: { where, index, error },
         });
       },
       onWarning: (message) => warnOnce(message, frame.group),
+      onLost: (error, call) => sayLost(error, call, frame.group),
     };
   }
 

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli.js';
+import { diffEvalRuns } from '../src/eval.js';
 import { formatInspectMarkdown, inspectRun } from '../src/inspect.js';
 import { readEntries, readFailureInput, resolveBlobFile } from '../src/journal.js';
 import { FakeRunner } from '../src/testing/fake-runner.js';
@@ -167,6 +168,31 @@ return { a, b };`;
     expect(r2.nodes).toHaveLength(0);
     expect(r2.stats.journalCacheHits).toBe(1);
     expect(r2.stats.liveCalls).toBe(1);
+  });
+
+  it('takes a reused answer as the good one it is, also when a later try gave none', async () => {
+    const cwd = await tmp();
+    const script = `export const meta = { name: 'reused', description: 'd' };
+return [await agent('fix', { label: 'fix' }), await agent('lost', { label: 'lost' })];`;
+    const runner = new FakeRunner((req) =>
+      req.prompt === 'lost' ? { status: 'null', error: 'no luck' } : { result: 'fixed' },
+    );
+    const { promise, runDir, runId } = run({ cwd, runner, script });
+    await promise;
+    // As when the branch of a writer had moved and a resume could not redo the work.
+    const journal = path.join(runDir, 'journal.jsonl');
+    const row = JSON.parse((await readFile(journal, 'utf8')).split('\n')[0]!);
+    await appendFile(
+      journal,
+      `${JSON.stringify({ ...row, status: 'null', result: null, error: 'moved' })}\n`,
+    );
+    expect(await run({ cwd, runner, resumeFromRunId: runId }).promise).toEqual(['fixed', null]);
+    const report = await inspectRun(runDir, runId, { compact: true });
+    expect(report.stats).toMatchObject({ ok: 1, null: 1, journalCacheHits: 1 });
+    expect(report.nodes.map((node) => node.label)).toEqual(['lost']);
+    expect(await inspectRun(runDir, runId, { selector: 'fix' })).toMatchObject({ nodes: [{ status: 'ok' }] });
+    const { cases } = await diffEvalRuns(path.join(cwd, '.megaswarm'), runId, runId);
+    expect(JSON.stringify(cases)).toContain('1 agent(s) failed');
   });
 
   it('counts only invoked keys after an edit and prefers their rows for selectors', async () => {
