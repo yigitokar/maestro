@@ -24,6 +24,8 @@ interface Options {
   steerTimeoutMs?: number;
   onEvent(event: unknown): void;
   onUsage(usage: Usage): void;
+  /** The model the thread runs on, also when the Codex configuration picked it. */
+  onModel(model: string): void;
 }
 
 /**
@@ -326,6 +328,8 @@ export function executeCodexAppServer(opts: Options): Promise<{
         const text = ((textByItem.get(key) ?? '') + params.delta).slice(-2_000);
         textByItem.set(key, text);
         progress('message', text);
+      } else if (method === 'model/rerouted' && typeof params.toModel === 'string') {
+        opts.onModel(params.toModel);
       } else if (method === 'error') {
         if (params.willRetry) progress('status', 'Codex is retrying a request');
         else opts.onEvent({ type: 'error', error: params.error });
@@ -424,6 +428,7 @@ export function executeCodexAppServer(opts: Options): Promise<{
       });
       threadId = response.thread?.id;
       if (typeof threadId !== 'string') throw new Error('Codex app-server returned no thread id');
+      if (typeof response.model === 'string') opts.onModel(response.model);
       if (stopped) return;
       unregister = req.registerMessageHandler?.(
         (message) =>

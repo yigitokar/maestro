@@ -87,7 +87,8 @@ async function receive(request) {
   if (scenario.failMethod && request.method === scenario.failMethod) {
     send({ id: request.id, error: { code: -32601, message: 'fixture method rejected' } });
   } else if (request.method === 'initialize') reply(request, { userAgent: 'fixture' });
-  else if (request.method === 'thread/start') reply(request, { thread: { id: 'thread-1' } });
+  else if (request.method === 'thread/start')
+    reply(request, { thread: { id: 'thread-1' }, ...(scenario.model ? { model: scenario.model } : {}) });
   else if (request.method === 'turn/start') {
     if (scenario.abruptExit) process.exit(scenario.abruptExit);
     reply(request, { turn: { id: 'turn-1', status: 'inProgress', items: [] } });

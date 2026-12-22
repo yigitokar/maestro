@@ -5,6 +5,7 @@
 // accounting, worktree commit reminders, and runner-level transient retries.
 
 import { ApiError, GoogleGenAI, type GoogleGenAIRequestOptions, type Interactions } from '@google/genai';
+import { isClaudeModel } from './models.js';
 import { toStructuredOutputSchema } from './output-schema.js';
 import {
   Aborted,
@@ -89,7 +90,7 @@ export function toGeminiThinkingLevel(effort: Effort | undefined): Interactions.
 export function resolveGeminiModel(requestModel: string, override?: string): string {
   const raw = (override ?? requestModel).trim();
   const stripped = raw.replace(/^google\//i, '');
-  if (!override && (!stripped || /^(?:claude-|anthropic\/)/i.test(stripped))) {
+  if (!override && (!stripped || isClaudeModel(stripped))) {
     return DEFAULT_GEMINI_MODEL;
   }
   return stripped || DEFAULT_GEMINI_MODEL;

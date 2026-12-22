@@ -125,6 +125,21 @@ describe('Codex app-server live transport', () => {
     expect(unregister).toHaveBeenCalledOnce();
   });
 
+  it('reports the model that Codex names when its configuration picks it, also after a reroute', async () => {
+    scenario({ model: 'gpt-configured' });
+    expect(await runner().run(request().req)).toMatchObject({ status: 'ok', model: 'gpt-configured' });
+    expect(calls('thread/start')[0].params).not.toHaveProperty('model');
+    const rerouted = event('model/rerouted', {
+      fromModel: 'gpt-configured',
+      toModel: 'gpt-other',
+      reason: 'r',
+    });
+    scenario({ model: 'gpt-configured', events: [rerouted], status: 'failed', error: 'boom' });
+    expect(await runner().run(request().req)).toMatchObject({ status: 'null', model: 'gpt-other' });
+    scenario({});
+    expect(await runner().run(request().req)).toMatchObject({ status: 'ok', model: null });
+  });
+
   it('allows opting out of minimal mode on app-server without losing live steering', async () => {
     const { req } = request({ model: 'gpt-test' });
     scenario({ finalText: 'ok' });

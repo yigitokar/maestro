@@ -23,6 +23,7 @@ import { EVENT_LOG_PROMPT_CHARS, readEventLines } from './event-log.js';
 import { Isolation, type WorktreeLease } from './isolation.js';
 import { hashCall, Journal, makeKey, readEntries } from './journal.js';
 import { BOARD_INSTRUCTIONS, checkBoard } from './message-board.js';
+import { openObjects } from './output-schema.js';
 import { prepareReplaySeed, type ReplaySeed, type ReplaySpec, writeReplaySeed } from './replay.js';
 import { RunContext } from './run-context.js';
 import { errorText, locateRunError, runErrorText } from './run-error.js';
@@ -251,6 +252,7 @@ export function run(opts: RunOptions): RunHandle {
   let staleReused = false;
   const model = opts.model ?? DEFAULT_MODEL;
   const warnedBoards = new Set<string>();
+  const warnedSchemas = new Set<string>();
   /** The files whose stack frames say where in the workflow an error came from. */
   const scriptFiles = new Set<string>([path.join(runDir, 'script.js')]);
   const startedAt = Date.now();
@@ -264,6 +266,17 @@ export function run(opts: RunOptions): RunHandle {
       );
     }
   };
+  /** `{}` satisfies a map, so nothing else shows that an agent could not fill it in. */
+  function warnOpenObjects(schema: unknown, frame: Frame): void {
+    const places = openObjects(schema).join(', ');
+    if (!places || warnedSchemas.has(places)) return;
+    warnedSchemas.add(places);
+    emitLog(
+      `schema: agents only return properties that the schema lists, so no other key can come back in ` +
+        `${places}. Ask for an array of { key, value } objects there instead`,
+      frame.group,
+    );
+  }
   // ---------------------------------------------------------------------------------------------------
   // agent(): data flow steps 1-7
 
@@ -289,6 +302,7 @@ export function run(opts: RunOptions): RunHandle {
         );
       }
     }
+    warnOpenObjects(o.schema, frame);
     // Peer inputs depend on timing. A fresh key also keeps this attempt's blobs separate on resume.
     const hash = hashCall(prompt, o.board === undefined ? o : { ...o, board: `${o.board}/${ctx.attemptId}` });
     const n = ctx.occurrences.next(hash);
@@ -502,7 +516,9 @@ export function run(opts: RunOptions): RunHandle {
           : {
               prompt: a.prompt,
               options: o,
-              model: sentModel ?? o.model ?? model,
+              // Not the run's default when the runner says that it does not know the model: Codex would
+              // look like Claude.
+              model: sentModel ?? o.model ?? (sentModel === null ? undefined : model),
               tools: a.tools.map((t) => t.name),
             },
       worktree,

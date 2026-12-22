@@ -8,7 +8,8 @@ import { promisify } from 'node:util';
 import { CodexAppServerUnavailable, executeCodexAppServer } from './codex-app-server.js';
 import { type CodexToolBridge, startCodexToolBridge } from './codex-tool-mcp.js';
 import { childGitEnv } from './git-env.js';
-import { toStructuredOutputSchema, validateValue } from './output-schema.js';
+import { isClaudeModel } from './models.js';
+import { stripSyntheticNulls, toStrictToolInputSchema, validateValue } from './output-schema.js';
 import { checkPdfInputs } from './pdf-input.js';
 import { WRITER_COMMIT_INSTRUCTION } from './system-prompt.js';
 import { READ_TOOL_NAMES, WRITE_TOOL_NAMES } from './tools.js';
@@ -180,35 +181,6 @@ async function orAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T
   }
 }
 
-/** Complete OpenAI's required-property rule locally, without changing Anthropic's schema behavior. */
-function requireProperties(value: unknown): void {
-  if (Array.isArray(value)) {
-    for (const child of value) requireProperties(child);
-    return;
-  }
-  const schema = object(value);
-  if (!schema) return;
-  for (const key of ['properties', '$defs', 'definitions']) {
-    const children = object(schema[key]);
-    if (children) for (const child of Object.values(children)) requireProperties(child);
-  }
-  for (const key of ['items', 'not']) requireProperties(schema[key]);
-  for (const key of ['anyOf', 'allOf', 'prefixItems']) {
-    const children = schema[key];
-    if (Array.isArray(children)) for (const child of children) requireProperties(child);
-  }
-  const type = schema.type;
-  if (
-    type === 'object' ||
-    (Array.isArray(type) && type.includes('object')) ||
-    (type === undefined && 'properties' in schema)
-  ) {
-    schema.properties ??= {};
-    schema.required = Object.keys(object(schema.properties) ?? {});
-    schema.additionalProperties = false;
-  }
-}
-
 class RunState {
   readonly usage: Usage = { input_tokens: 0, output_tokens: 0 };
   readonly trace: Trace = { toolCalls: [], finalText: '' };
@@ -222,8 +194,11 @@ class RunState {
 
   constructor(
     private readonly req: RunRequest,
-    /** The model passed to Codex; undefined when the Codex configuration picks it. */
-    private readonly model: string | undefined,
+    /**
+     * The model passed to Codex, or the one the app-server says it uses. Undefined when the Codex
+     * configuration picks it and only `codex exec` ran, which does not name it.
+     */
+    public model: string | undefined,
   ) {}
 
   addUsageDelta(usage: Usage): void {
@@ -294,9 +269,8 @@ class RunState {
       usage: this.usage,
       turns: this.turns,
       trace: this.trace,
-      // Without a model argument the Codex configuration picks the model and this runner does not
-      // learn which. Null says so; leaving the field out would let the call pass for one on the
-      // requested model and be priced as that.
+      // Null says that the model is not known. Leaving the field out would let the call pass for one on
+      // the requested model and be priced as that.
       model: this.model || null,
       ...extra,
     };
@@ -379,7 +353,7 @@ export class CodexRunner implements AgentRunner {
         'tool_invalid',
       );
     }
-    const model = this.opts.model ?? (req.model.startsWith('claude-') ? undefined : req.model);
+    const model = this.opts.model ?? (isClaudeModel(req.model) ? undefined : req.model);
     const st = new RunState(req, model);
     if (req.signal.aborted) return st.done(null, 'skipped', { error: 'aborted' });
     const limit = this.usageLimits.get(model ?? '');
@@ -434,11 +408,7 @@ export class CodexRunner implements AgentRunner {
         });
         bridgeArgs = bridge.codexConfigArgs;
       }
-      let schema: ReturnType<typeof toStructuredOutputSchema> | undefined;
-      if (req.schema) {
-        schema = toStructuredOutputSchema(req.schema);
-        requireProperties(schema);
-      }
+      const schema = req.schema ? toStrictToolInputSchema(req.schema) : undefined;
       // One instruction about committing, not two that disagree: the system prompt's "commit with
       // git_commit" is replaced, since here the runner commits.
       const system = req.system.replace(WRITER_COMMIT_INSTRUCTION, CODEX_COMMIT_INSTRUCTION);
@@ -493,6 +463,9 @@ export class CodexRunner implements AgentRunner {
             killGraceMs: this.opts.killGraceMs ?? 1_000,
             clientVersion: MEGASWARM_VERSION,
             ...(this.opts.steerTimeoutMs !== undefined ? { steerTimeoutMs: this.opts.steerTimeoutMs } : {}),
+            onModel: (name) => {
+              st.model = name;
+            },
             onEvent: (event) => st.line(JSON.stringify(event)),
             onUsage: (usage) => st.addUsageDelta(usage),
           });
@@ -547,7 +520,7 @@ export class CodexRunner implements AgentRunner {
       let result: unknown = text;
       if (req.schema) {
         try {
-          const value: unknown = JSON.parse(text);
+          const value = stripSyntheticNulls(req.schema, JSON.parse(text));
           const errors = validateValue(req.schema, value);
           if (errors.length > 0) throw new Error(errors.join('; '));
           result = value;
