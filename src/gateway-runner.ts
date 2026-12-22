@@ -37,8 +37,8 @@ export class GatewayRunner extends AnthropicRunner {
   override async run(req: RunRequest): Promise<RunResult> {
     if (!req.signal.aborted && !/^[^/\s]+\/[^/\s]+$/.test(req.model)) {
       throw new Error(
-        'Gateway requires an explicit provider/model ID. Set --model, run({ model }), or agent opts.model ' +
-          '(for example openai/gpt-5.4); the default direct Claude model is not a Gateway ID.',
+        `Gateway requires an explicit provider/model ID, got "${req.model}". Set --model, run({ model }), or ` +
+          'agent opts.model (for example openai/gpt-5.4); the default direct Claude model is not a Gateway ID.',
       );
     }
     // A remote error may echo credentials; keep them out of logs and persisted error diagnostics.

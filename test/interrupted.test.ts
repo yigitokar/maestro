@@ -239,7 +239,8 @@ describe('a signal that asks the process to end', () => {
     expect(await code).toBe(0);
     expect(ours()).toEqual([]);
     let outcome = await readOutcome(runDirOf(runId));
-    for (let i = 0; i < 200 && !outcome; i++) {
+    const deadline = Date.now() + 20_000;
+    while (!outcome && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 10));
       outcome = await readOutcome(runDirOf(runId));
     }

@@ -4,6 +4,7 @@
 // Requests are stateless (store: false): the transcript stays local, and reasoning items are passed back
 // in their encrypted form so a reasoning model keeps its chain across tool calls.
 
+import { isClaudeModel } from './models.js';
 import { checkPdfInputs } from './pdf-input.js';
 import {
   Aborted,
@@ -208,7 +209,7 @@ export class OpenAIRunner implements AgentRunner {
       );
     }
     const model = openaiModelId(req.model);
-    if (!req.signal.aborted && (/^claude-/i.test(model) || model.includes('/'))) {
+    if (!req.signal.aborted && (isClaudeModel(model) || model.includes('/'))) {
       throw new Error(
         `The openai runner needs an OpenAI model ID, got "${req.model}". Set --model, run({ model }), or agent ` +
           'opts.model (for example gpt-6.2-astra); the default Claude model is not an OpenAI model.',

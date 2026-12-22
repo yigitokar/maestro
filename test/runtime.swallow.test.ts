@@ -29,7 +29,7 @@ function hooks(onSwallowed?: HostHooks['onSwallowed']): HostHooks {
 }
 
 describe('makeParallel onSwallowed', () => {
-  it('reports each thrown or non-function slot with its index and error', async () => {
+  it('reports each thrown or empty slot with its index and error', async () => {
     const seen: Array<[string, number, string]> = [];
     const parallel = makeParallel(undefined, (where, i, e) => seen.push([where, i, (e as Error).message]));
     const out = await parallel([
@@ -40,7 +40,7 @@ describe('makeParallel onSwallowed', () => {
       async () => {
         throw new Error('async');
       },
-      'nope' as any,
+      null as any,
       async () => null,
     ]);
     expect(out).toEqual([1, null, null, null, null]);
@@ -101,16 +101,16 @@ describe('makePipeline onSwallowed', () => {
     expect(seen).toEqual([['pipeline', 1]]);
   });
 
-  it('a non-function stage is reported', async () => {
+  it('a non-function stage rejects before any item starts', async () => {
     const fn = vi.fn();
-    const out = await makePipeline(undefined, fn)([5], 42 as any);
-    expect(out).toEqual([null]);
-    expect(fn).toHaveBeenCalledTimes(1);
-    expect(fn).toHaveBeenCalledWith(
-      'pipeline',
-      0,
-      expect.objectContaining({ message: 'pipeline() stage 0 is not a function' }),
-    );
+    const first = vi.fn();
+    await expect(makePipeline(undefined, fn)([5], first, 42 as any)).rejects.toMatchObject({
+      name: 'TypeError',
+      code: 'invalid_call',
+      message: expect.stringMatching(/pipeline\(\) stage 1 is of type number, not a function/),
+    });
+    expect(first).not.toHaveBeenCalled();
+    expect(fn).not.toHaveBeenCalled();
   });
 });
 
@@ -218,7 +218,11 @@ describe('unknownMetaKeys', () => {
         description: 'd',
         maxAgent: 5,
         timeout: 100,
+        phases: [
+          { title: 'p', detail: 'd', model: 'opus' },
+          { title: 'q', modle: 'opus' },
+        ],
       }),
-    ).toEqual(['maxAgent', 'timeout']);
+    ).toEqual(['maxAgent', 'timeout', 'phases[1].modle']);
   });
 });

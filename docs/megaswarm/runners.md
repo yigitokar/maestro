@@ -25,6 +25,8 @@ megaswarm run review.js --model claude-sonnet-5-5
 
 The run's model defaults to `claude-opus-5-5`. Set it with `--model`, or per agent with `opts.model`.
 
+The short names `fable`, `opus`, `sonnet` and `haiku` stand for the current model of each family: `claude-fable-5-2`, `claude-opus-5-6`, `claude-sonnet-5-6` and `claude-haiku-5-5`. A later version of Megaswarm can move a name to a newer model. Answers that were saved under a name are still reused then; use a full ID when the exact model matters. The models behind `fable` and `opus` require 30-day data retention. An organization without it gets an error for them and can use `claude-opus-5-5`.
+
 Limits for one agent: at most 40 model turns, and 16,000 output tokens per request.
 
 - **Turns.** Shortly before the last one the agent is told to finish with what it has, a writer to commit first. An agent that still calls tools on its last turn returns `null`.
@@ -59,7 +61,7 @@ Direct `CodexRunner.run()` calls without the host message hook use legacy `codex
 
 How Codex agents differ from Claude agents:
 
-- **Model.** The order is: the model given to `new CodexRunner({ model })`, then the run's or agent's model, then your Codex configuration's default. A model name starting with `claude-` is never sent to Codex, so Megaswarm's default model does not override your Codex default. Reports show the model that the app-server names, or `Codex default` when Codex does not say which one it used (`codex exec`).
+- **Model.** The order is: the model given to `new CodexRunner({ model })`, then the run's or agent's model, then your Codex configuration's default. A Claude model, by ID or by short name, is never sent to Codex, so Megaswarm's default model does not override your Codex default. Reports show the model that the app-server names, or `Codex default` when Codex does not say which one it used (`codex exec`).
 - **Effort.** `low`, `medium`, `high` and `xhigh` pass through. `max` is sent as `xhigh`. Without an effort, your Codex default applies.
 - **Tools.** Codex uses its own shell tools in place of Megaswarm's built-ins. A read-only agent runs in Codex's `read-only` sandbox, an isolated agent in `workspace-write`.
 - **Your own tools.** Custom tools are served to Codex through a temporary MCP server named `megaswarm_tools`, and Codex calls them without asking for approval. The tool code runs in Megaswarm's process. Turn this off with `new CodexRunner({ customToolsMcp: false })`.
@@ -180,7 +182,7 @@ megaswarm run review.js --runner auto
 
 With `auto`, each agent goes to a runner by its model name:
 
-- `claude-*` and `anthropic/*` go to Claude.
+- `claude-*`, `anthropic/*` and the short names `fable`, `opus`, `sonnet` and `haiku` go to Claude.
 - `gemini-*`, `gemma-*` and `google/*` go to Gemini.
 - Everything else goes to Codex. Use a model name your Codex account accepts.
 

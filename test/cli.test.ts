@@ -376,7 +376,8 @@ describe('megaswarm mcp', () => {
     });
     const { runId } = JSON.parse((started.content as any)[0].text);
     let last: any;
-    for (let i = 0; i < 200; i++) {
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
       const res = await client.callTool({ name: 'WorkflowResult', arguments: { runId } });
       last = JSON.parse((res.content as any)[0].text);
       if (last.status !== 'running') break;

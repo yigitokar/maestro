@@ -25,11 +25,11 @@ export const meta = {
 |---|---|
 | `name` | Required. The workflow's name. |
 | `description` | Required. Shown where the run is started. |
-| `phases` | Optional. The phase titles the script may use. With it, any other title is an error. |
+| `phases` | Optional. The phase titles the script may use. With it, any other title is an error. An entry can also have `detail` and `model`, which are only notes: an agent takes its model from its own options. |
 | `maxAgents` | Optional. A hard cap on agents started over the whole run. Default 1000. |
 | `whenToUse` | Optional. A note for whoever picks the workflow. |
 
-The block must be a pure literal: no variables, function calls, spreads or template strings with expressions. Megaswarm reads it without running the script. An unknown key, such as a misspelled `maxAgent`, is ignored and reported in the log when the run starts.
+The block must be a pure literal: no variables, function calls, spreads or template strings with expressions. Megaswarm reads it without running the script. An unknown key, such as a misspelled `maxAgent`, is ignored and reported in the log when the run starts. The same goes for a misspelled option of `agent()`, such as `efort`, when it is first used.
 
 ## The functions
 
@@ -70,7 +70,7 @@ const [a, b] = await parallel([
 ])
 ```
 
-Pass functions, not promises: `() => agent(...)`, not `agent(...)`.
+Pass functions, not promises: `() => agent(...)`, not `agent(...)`. With a promise the result is still used, but an `agent()` call that throws ends the whole run, and the log says so once. A slot that holds anything else, such as a string or an object, rejects the call before an agent starts. An empty slot (`undefined`, `null` or `false`) gives `null`, so `deep && (() => agent(...))` works.
 
 ### `pipeline(items, ...stages)`
 
@@ -107,11 +107,12 @@ Megaswarm separates two kinds of failure. Something that went wrong with one age
 | The budget cannot cover a new agent at the start | `agent()` throws |
 | The `maxAgents` cap is reached | `agent()` throws |
 | A write tool is requested without isolation | `agent()` throws |
+| `effort` or `isolation` has a value that does not exist | `agent()` throws |
 
 Inside `parallel` and `pipeline`:
 
 - A thunk or stage that throws because of an agent, the budget or a schema becomes `null` in its slot, and the failure is logged. In a pipeline the item's remaining stages are skipped.
-- A programming or configuration error rejects the whole call: `ReferenceError`, `SyntaxError`, a non-deterministic call, an unknown tool or phase, a write tool without isolation, a nested workflow, two writers on one branch, or a journal that cannot be written.
+- A programming or configuration error rejects the whole call: `ReferenceError`, `SyntaxError`, a non-deterministic call, an unknown tool or phase, an `effort` or `isolation` that does not exist, a slot or stage that is not a function, a write tool without isolation, a nested workflow, two writers on one branch, or a journal that cannot be written.
 - More than 4096 items in one call rejects.
 - A stage that returns `null` is a normal value and goes on to the next stage.
 
@@ -134,7 +135,9 @@ If you need a timestamp, pass it in `args`: `new Date(args.ts)` works.
 
 ## Patterns
 
-**Find, then verify.** Finders propose, skeptics try to refute, and only what survives is kept. The first workflow in [Getting started](/megaswarm/getting-started) does this.
+**Find, then verify.** Finders propose, skeptics try to refute, and only what survives is kept. The first workflow in [Getting started](/megaswarm/getting-started) does this. Give a skeptic the diff that the claim is about, not only the claim. One skeptic that judges all findings of a finder costs less than several skeptics per finding.
+
+**Say what was not verified.** When a skeptic fails, its finding is neither confirmed nor refuted. Return it in a list of its own, as `examples/workflows/review-changes.js` does.
 
 **Loop until dry.** Ask for new items, give the next agent the list so far, and stop after a round that adds nothing. `examples/workflows/find-edge-cases.js` does this.
 

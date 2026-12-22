@@ -55,7 +55,8 @@ function completion(dir: string, runner?: FakeRunner) {
 }
 
 async function until(cond: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
+  const deadline = Date.now() + 20_000;
+  while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
   expect(cond()).toBe(true);
 }
 

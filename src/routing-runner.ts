@@ -20,7 +20,7 @@ export interface RoutingRunnerOptions {
   /** Pre-built runner or options for `GeminiRunner` (built lazily on first `gemini` route). */
   gemini?: AgentRunner | GeminiRunnerOptions;
   /**
-   * Custom model router. Default: `claude-*` / `anthropic/*` → `'anthropic'`,
+   * Custom model router. Default: `claude-*` / `anthropic/*` / short names such as `opus` → `'anthropic'`,
    * `gemini-*` / `gemma-*` / `google/*` → `'gemini'`, everything else → `'codex'`.
    */
   route?: (model: string, req: RunRequest) => RouteTarget;

@@ -341,7 +341,7 @@ describe('agent schema check', () => {
 });
 
 describe('parallel', () => {
-  it('throwing thunks (sync and async) and non-functions become null; never rejects', async () => {
+  it('throwing thunks (sync and async) and empty slots become null; never rejects', async () => {
     const parallel = makeParallel();
     const out = await parallel([
       async () => 1,
@@ -352,7 +352,7 @@ describe('parallel', () => {
         throw new Error('async');
       },
       () => Promise.reject(new Error('rejected')),
-      'nope' as unknown as () => Promise<unknown>,
+      undefined as unknown as () => Promise<unknown>,
       async () => null,
       async () => 'last',
     ]);

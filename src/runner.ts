@@ -7,6 +7,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaJSONSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/beta/json-schema';
 import type { BetaRunnableTool } from '@anthropic-ai/sdk/lib/tools/BetaRunnableTool';
+import { resolveClaudeModel } from './models.js';
 import { toStructuredOutputSchema } from './output-schema.js';
 import {
   Aborted,
@@ -120,13 +121,15 @@ const isToolUse = (b: { type: string }) => b.type === 'tool_use' || b.type === '
 
 /**
  * A transcript cut off by max_tokens may end in an incomplete tool_use, or in a reply without any content:
- * the API accepts neither, so both are dropped before continuing.
+ * the API accepts neither, so both are dropped before continuing. The reply ends before its first tool call,
+ * not only without the calls: a thinking block that followed one is tied to it, and alone it is a 400.
  */
 function withoutDanglingToolUse(messages: MessageParam[]): MessageParam[] {
   const last = messages[messages.length - 1];
   if (last?.role !== 'assistant' || typeof last.content === 'string') return messages;
-  const content = last.content.filter((b) => !isToolUse(b));
-  if (content.length === last.content.length && content.length > 0) return messages;
+  const call = last.content.findIndex(isToolUse);
+  if (call < 0 && last.content.length > 0) return messages;
+  const content = last.content.slice(0, Math.max(call, 0));
   const head = messages.slice(0, -1);
   return content.length > 0 ? [...head, { ...last, content }] : head;
 }
@@ -168,7 +171,8 @@ export class AnthropicRunner implements AgentRunner {
     return this.#client;
   }
 
-  async run(req: RunRequest): Promise<RunResult> {
+  async run(request: RunRequest): Promise<RunResult> {
+    const req = { ...request, model: resolveClaudeModel(request.model) };
     return runSdkAgent(req, this, {
       supportsPdf: false,
       isAbortError,

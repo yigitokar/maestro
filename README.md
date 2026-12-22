@@ -38,7 +38,7 @@ The library now exports `MegaswarmError`, `megaswarmToolDefinition` and `megaswa
 
 ## The first script
 
-Save this script as `review.js`. A finding needs two explicit `refuted: false` votes to pass. If either skeptic fails or gets skipped, the finding stays unconfirmed.
+Save this script as `review.js`. A finding needs two explicit `refuted: false` votes to pass. If either skeptic fails or gets skipped, the finding stays unconfirmed. The skeptics get the diff too: with only the claim, they judge code that the change did not touch.
 
 ```js
 export const meta = {
@@ -60,7 +60,8 @@ const perDim = await pipeline(
     if (!found) { log(`${d}: finder returned null`); return [] }
     return parallel(found.findings.map(f => async () => {
       const votes = await parallel([0, 1].map(i => () =>
-        agent(`Try to REFUTE this claim: ${f.claim} (${f.file}). If you are not sure, refuted=true. Perspective ${i}.`,
+        agent(`Try to REFUTE this claim about the change "git diff ${args.diffRef}": ${f.claim} (${f.file}). ` +
+          `Read the diff first. If you are not sure, refuted=true. Perspective: ${['how to reproduce it', 'intent and edge cases'][i]}.`,
           { label: `verify:${f.file}#${i}`, phase: 'Verify', schema: VERDICT, effort: 'high' })))
       const approvals = votes.filter(v => v?.refuted === false).length
       return approvals === 2 ? { ...f, dimension: d } : null
@@ -120,7 +121,7 @@ import { CodexRunner, run } from 'megaswarm';
 const result = await run({ scriptPath: 'review.js', runner: new CodexRunner() }).promise;
 ```
 
-The default of `--runner` is `anthropic`. `codex` runs all agents through the Codex CLI. `gemini` runs all agents through `GeminiRunner` (see below). `auto` (`RoutingRunner`) routes each call by its model name (`claude-*` / `anthropic/*` → `AnthropicRunner`, `gemini-*` / `gemma-*` / `google/*` → `GeminiRunner`, other models such as `gpt-*` / `o3` / `codex-*` → `CodexRunner`). So in one run, for example, a Gemini ingestion step, GPT/Codex finders and a Claude Opus jury can share the same journal, semaphore, budget and worktree pool. Each routed runner is built on its first call, so `auto` needs only the keys of the models the script uses. `--dry-run` overrides the chosen runner. The model order is `new CodexRunner({ model })`, then the workflow's `model` option (including `--model`), then the Codex config default. A workflow model that starts with `claude-` is not sent to Codex, so Megaswarm's default Claude model does not change the Codex model. `effort: 'low' | 'medium' | 'high' | 'xhigh'` passes through unchanged and `'max'` is sent as `'xhigh'`. Without an effort, the Codex default applies.
+The default of `--runner` is `anthropic`. `codex` runs all agents through the Codex CLI. `gemini` runs all agents through `GeminiRunner` (see below). `auto` (`RoutingRunner`) routes each call by its model name (`claude-*` / `anthropic/*` and the short names `fable`, `opus`, `sonnet` and `haiku` → `AnthropicRunner`, `gemini-*` / `gemma-*` / `google/*` → `GeminiRunner`, other models such as `gpt-*` / `o3` / `codex-*` → `CodexRunner`). So in one run, for example, a Gemini ingestion step, GPT/Codex finders and a Claude Opus jury can share the same journal, semaphore, budget and worktree pool. Each routed runner is built on its first call, so `auto` needs only the keys of the models the script uses. `--dry-run` overrides the chosen runner. The model order is `new CodexRunner({ model })`, then the workflow's `model` option (including `--model`), then the Codex config default. A Claude model, by ID or by short name, is not sent to Codex, so Megaswarm's default Claude model does not change the Codex model. `effort: 'low' | 'medium' | 'high' | 'xhigh'` passes through unchanged and `'max'` is sent as `'xhigh'`. Without an effort, the Codex default applies.
 
 Codex uses its own shell tools for built-in operations. Custom `ToolDef` tools that are not built in are bridged to the Codex process through a temporary stdio MCP server (`megaswarm_tools`) by default (turn this off with `customToolsMcp: false`). The bridge opens no socket. It runs the `tool.run(input, ctx)` function in the main Megaswarm process through an atomic file queue in a temporary directory, with `AbortSignal` support, and records the calls in the agent's trace. An agent without isolation runs in the `read-only` sandbox, an agent in a worktree in the `workspace-write` sandbox. A writer does not commit inside Codex. It leaves its changes in the working tree. A real execution on 2026-11-07 showed that the Codex sandbox keeps the `.git` metadata read-only and that passing the shared Git directory with `--add-dir` does not change this. After a successful isolated agent that was not cancelled, the runner commits with the user's Git identity if there are changes. The message starts with `megaswarm(codex): ` and is cut to 72 characters in total from the first line of the task prompt. A failed agent is not committed, and the dirty worktree stays for inspection. If the runner's commit fails, the result is `null` too, with the error information.
 
@@ -217,9 +218,9 @@ This is the surface the script sees (spec "Seviye 1"). Beyond it there are only 
 
 | API | Returns | Null and throw |
 |---|---|---|
-| `agent(prompt, opts?)` | With a `schema` the validated object, otherwise the final text | A terminal API error, a skip of the agent (`handle.skip(id)`) and the budget running out while it runs return **null**. An invalid schema, not enough budget for the reservation at entry, the `meta.maxAgents` cap and a write tool without isolation **throw**. |
-| `parallel(thunks)` | The array of results (a barrier) | On agent and runtime errors (`Error`, `schema_invalid`, `budget_exceeded`, `agent_cap`, `run_stopped`) the slot of the thunk that throws becomes null and the error is logged. Programmer and configuration errors (`ReferenceError`, `SyntaxError`, `determinism`, `unknown_tool`, `unknown_phase`, `write_tool_without_isolation`, `nested_workflow`, `duplicate_writer_branch`, `journal_unwritable`) and more than 4096 items reject directly. |
-| `pipeline(items, ...stages)` | The result of the last stage for each item | There is no barrier between stages. A stage receives `(prev, item, index)`; in the first stage `prev === item`. A stage that throws a runtime error makes the item null and skips the remaining stages. Programmer and configuration errors (the same set as `parallel`) reject directly. A stage that **returns** null has returned a normal value. |
+| `agent(prompt, opts?)` | With a `schema` the validated object, otherwise the final text | A terminal API error, a skip of the agent (`handle.skip(id)`) and the budget running out while it runs return **null**. An invalid schema, not enough budget for the reservation at entry, the `meta.maxAgents` cap, a write tool without isolation and an `effort` or `isolation` that does not exist **throw**. An option that does not exist is ignored with a warning in the log. |
+| `parallel(thunks)` | The array of results (a barrier) | Takes functions, `() => agent(...)`. On agent and runtime errors (`Error`, `schema_invalid`, `budget_exceeded`, `agent_cap`, `run_stopped`) the slot of the thunk that throws becomes null and the error is logged. Programmer and configuration errors (`ReferenceError`, `SyntaxError`, `determinism`, `unknown_tool`, `unknown_phase`, `write_tool_without_isolation`, `nested_workflow`, `duplicate_writer_branch`, `journal_unwritable`, `invalid_call`) and more than 4096 items reject directly. A slot that is neither a function nor empty is an `invalid_call`; a promise is awaited, with a warning. |
+| `pipeline(items, ...stages)` | The result of the last stage for each item | There is no barrier between stages. A stage receives `(prev, item, index)`; in the first stage `prev === item`. A stage that throws a runtime error makes the item null and skips the remaining stages. Programmer and configuration errors (the same set as `parallel`) reject directly, and so does a stage that is not a function. A stage that **returns** null has returned a normal value. |
 | `phase(title)` | | With `meta.phases` defined, any other title throws. |
 | `log(message)` | | |
 | `args` | The `args` value of the tool call, unchanged | |
@@ -429,7 +430,7 @@ node examples/find-edge-cases.js --dry-run
 node examples/fanout-writers.js --dry-run
 ```
 
-- `review-changes`: spec "Seviye 4", "Örnek 1": find → vote with three skeptics → synthesize.
+- `review-changes`: spec "Seviye 4", "Örnek 1": find → vote with three skeptics → add severities and fixes. Findings that lost too many votes to failed agents come back as `unverified`.
 - `find-edge-cases`: spec "Seviye 4", "Örnek 2": loop-until-dry.
 - `fanout-writers`: isolated writers commit in parallel, and one coordinator cherry-picks the branches. The dry run sets up a temporary git repository; the worktree, the commit and the exit verification really run.
 

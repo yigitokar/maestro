@@ -13,18 +13,18 @@ import { errorText, runErrorText } from './run-error.js';
 import { parseScript } from './runtime.js';
 import { resolveStateDir } from './state-dir.js';
 import type { AgentMessageReceipt, LiveAgentStatus, ToolDef } from './types.js';
-import { checkRunMode, type RunHandle, type RunOptions, run, SAFE_ID } from './workflow.js';
+import { checkRunMode, type RunHandle, type RunOptions, run, SAFE_ID, unknownWorkflow } from './workflow.js';
 
 export const WORKFLOW_TOOL_NAME = 'Workflow';
 
 export const WORKFLOW_TOOL_DESCRIPTION = `Run a deterministic multi-agent workflow script. Control flow lives in the script; judgment lives in the agents it calls.
 
-Use it only when the user asked for multi-agent orchestration, or when the work clearly needs it: a sweep too large for one context (a 400-file audit, a 60-call-site migration), or findings that must be adversarially verified by independent agents before you rely on them. Do not use it for a handful of tool calls, a single lookup, or anything you can finish yourself; every agent costs tokens.
+Use it only when the user asked for multi-agent orchestration, or when the work clearly needs it: a sweep too large for one context (a 400-file audit, a 60-call-site migration), or findings that must be adversarially verified by independent agents before you rely on them. Do not use it for a handful of tool calls, a single lookup, or anything you can finish yourself; every agent costs tokens. If the user did not ask for a workflow, first say in a sentence what it would do and roughly what it would cost, and ask.
 
 The script is plain JavaScript (no TypeScript) and must start with a pure-literal meta block (no variables, calls, spreads or template interpolation):
   export const meta = { name: 'review-changes', description: 'one line', phases: [{ title: 'Find' }, { title: 'Verify' }], maxAgents: 60 }
-The body may use top-level await and return; its return value is the run result. Globals: agent(prompt, opts) → value | null, parallel(thunks) (barrier; a thunk that fails at run time becomes null, a programming or configuration error rejects), pipeline(items, ...stages) (no barrier; the default for multi-stage work), phase(title), log(message), args, budget { total, spent(), remaining() }, workflow(nameOrRef, args) (one nesting level). Date.now(), Math.random() and argless new Date() throw: they would break resume. Pass timestamps via args.
-agent opts: label, phase, schema (JSON Schema with root type object; returns the validated object), model, effort ('low'|'medium'|'high'|'xhigh'|'max'), isolation: 'worktree', tools, board. Give collaborators the same board name (e.g. board: 'review') for board_post and board_read. Leave it out for independent agents. Write tools (write_file, edit_file, shell, git_commit) require isolation: 'worktree'; a writer commits to the branch wf/<runId>/<label> that the runtime opens and gets branchName added to its result. tools may also name custom tools defined outside the script (.megaswarm/tools/*.js); when any exist, they are listed at the end of this description.
+The body may use top-level await and return; its return value is the run result. Globals: agent(prompt, opts) → value | null, parallel(thunks) (barrier; a thunk that fails at run time becomes null, a programming or configuration error rejects), pipeline(items, ...stages) (no barrier; the default for multi-stage work), phase(title), log(message), args, budget { total, spent(), remaining() }, workflow(nameOrRef, args) (one nesting level). parallel takes functions: () => agent(...), not agent(...). Date.now(), Math.random() and argless new Date() throw: they would break resume. Pass timestamps via args.
+agent opts: label, phase, schema (JSON Schema with root type object; returns the validated object), model (an ID, or 'fable'|'opus'|'sonnet'|'haiku'), effort ('low'|'medium'|'high'|'xhigh'|'max'), isolation: 'worktree', tools, board. Give collaborators the same board name (e.g. board: 'review') for board_post and board_read. Leave it out for independent agents. Write tools (write_file, edit_file, shell, git_commit) require isolation: 'worktree'; a writer starts from the last commit (it does not see uncommitted changes), commits to the branch wf/<runId>/<label> that the runtime opens and gets branchName added to its result. tools may also name custom tools defined outside the script (.megaswarm/tools/*.js); when any exist, they are listed at the end of this description.
 
 Give the script inline in "script" (preferred), or "scriptPath", or a registered "name" (.megaswarm/workflows/<name>.js): exactly one. "args" is the JSON-encoded value the script sees as args. The call returns a runId at once; the result arrives later. To edit and re-run cheaply, pass the edited script with "resumeFromRunId": eligible calls return their journaled results. Board participants always rerun with an empty board.
 
@@ -243,7 +243,9 @@ export async function handleWorkflowToolCall(
     else if (present(inp.name)) {
       if (!SAFE_ID.test(inp.name)) return fail(`invalid workflow name: ${inp.name}`);
       const dir = path.resolve(cwd, ctx.workflowsDir ?? path.join(stateDir, 'workflows'));
-      script = await fs.readFile(path.join(dir, `${inp.name}.js`), 'utf8');
+      const file = path.join(dir, `${inp.name}.js`);
+      if (!existsSync(file)) return fail(await unknownWorkflow(inp.name, dir));
+      script = await fs.readFile(file, 'utf8');
     }
   } catch (err) {
     return fail(`cannot read workflow script: ${errorText(err)}`);
