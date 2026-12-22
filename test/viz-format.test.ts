@@ -3,7 +3,7 @@
 
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { FORMAT_JS, fmtDur, fmtTok } from '../src/viz-format.js';
+import { FORMAT_JS, fmtDur, fmtLost, fmtTok } from '../src/viz-format.js';
 import { vizPage } from '../src/viz-page.js';
 
 describe('viz formatting', () => {
@@ -27,10 +27,24 @@ describe('viz formatting', () => {
     expect(fmtTok(2_500_000)).toBe('2.50M');
   });
 
-  it('FORMAT_JS is the same pair as standalone script source, embedded in the page', () => {
+  it('fmtLost says what a result is missing, and nothing when it is complete', () => {
+    expect(fmtLost(3, 3, 0, 0)).toBe('');
+    expect(fmtLost(3, 2, 1, 0)).toBe('The result may be incomplete: 1 of 3 agents has no result.');
+    expect(fmtLost(3, 3, 0, 1)).toBe(
+      'The result may be incomplete: 1 parallel()/pipeline() slot was dropped.',
+    );
+    expect(fmtLost(5, 3, 2, 2)).toBe(
+      'The result may be incomplete: 2 of 5 agents have no result and 2 parallel()/pipeline() slots were dropped.',
+    );
+    expect(fmtLost(3, 0, 3, 0)).toBe('No agent succeeded (0 of 3).');
+    expect(fmtLost(0, 0, 0, 2)).toBe('No agent ran: 2 parallel()/pipeline() slots were dropped.');
+  });
+
+  it('FORMAT_JS is the same functions as standalone script source, embedded in the page', () => {
     const ctx = vm.createContext({});
     vm.runInContext(FORMAT_JS, ctx);
     expect(vm.runInContext('fmtDur(59600) + "|" + fmtTok(999500)', ctx)).toBe('1 min 00 s|1.00M');
+    expect(vm.runInContext('fmtLost(3, 0, 3, 0)', ctx)).toBe(fmtLost(3, 0, 3, 0));
     expect(vizPage({ mode: 'live', runId: 'r' })).toContain('function fmtDur(');
   });
 });

@@ -151,7 +151,7 @@ The timeline shows when each agent ran and what it returned.
 - Colors show running, done, null, skipped and reused from cache.
 - Clicking a bar shows the prompt, result, error, tool calls and tokens.
 - For shared boards, click a dot on the bar to jump to the post in **Board**. Nearby posts can share a marker. Click a sender or participant to inspect the agent. **Read by** lists agents whose `board_read` call returned the post. It does not imply agreement or action. **Output & log** shows the original result and logs.
-- The header shows agent counts, duration, tokens, cache ratio and budget.
+- The header shows agent counts, duration, tokens, cache ratio and budget. A run that lost agents or slots is marked `done, degraded`, with what is missing and the first reason. A run whose process is gone is marked `interrupted`.
 - For a resumed run you can switch between attempts.
 
 The page reads the run's files once a second, so it follows a run that is still going, including one started by another process. The standalone `megaswarm viz` server listens on `127.0.0.1` only and stops with Ctrl-C.

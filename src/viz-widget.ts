@@ -6,7 +6,7 @@
 
 import type { EventLogLine } from './event-log.js';
 import type { VizSnapshot } from './viz.js';
-import { escapeHtml as escapeText, FORMAT_JS, fmtDur, fmtTok } from './viz-format.js';
+import { escapeHtml as escapeText, FORMAT_JS, fmtDur, fmtLost, fmtTok } from './viz-format.js';
 import { scriptJson } from './viz-page.js';
 
 /** Agents drawn at most; the rest are counted in the caption, never dropped silently. */
@@ -33,8 +33,10 @@ export type WidgetAgent = [
 export interface WidgetModel {
   runId: string;
   name: string;
-  status: 'done' | 'failed' | 'running';
+  status: 'done' | 'failed' | 'interrupted' | 'running';
   error: string;
+  /** What the result of a run that is done is missing, and why; '' when every agent has an answer. */
+  warning: string;
   /** Milliseconds from the attempt's start to its end, or to the snapshot while it runs. */
   dur: number;
   runner: string;
@@ -96,6 +98,7 @@ export function widgetModel(
   const order: AgentAcc[] = [];
   let slots = false;
   let end: { ok: boolean; error?: string; t: number } | undefined;
+  const dropped: string[] = [];
   let last = t0;
   for (const l of attemptLines) {
     if (l.t > last) last = l.t;
@@ -125,12 +128,15 @@ export function widgetModel(
       a.cached = l.cached;
       a.in = totalIn(l.usage);
       a.out = l.usage.output_tokens ?? 0;
+    } else if (l.type === 'log') {
+      if (l.dropped) dropped.push(l.dropped.error);
     } else if (l.type === 'run_end') {
       end = { ok: l.ok, error: l.error, t: l.t };
     }
   }
-  if (!end && snap.interrupted) {
-    end = { ok: false, error: 'Interrupted: the run stopped without writing its end record.', t: last };
+  const interrupted = !end && snap.interrupted === true;
+  if (interrupted) {
+    end = { ok: false, error: 'The run stopped without writing its end record.', t: last };
     for (const a of order) {
       if (a.end !== null) continue;
       a.end = last - t0;
@@ -141,6 +147,7 @@ export function widgetModel(
   const counts: Record<State, number> = { queued: 0, running: 0, ok: 0, null: 0, skipped: 0, cached: 0 };
   let tokensIn = 0;
   let tokensOut = 0;
+  let lostReason: string | undefined;
   const agents: WidgetAgent[] = [];
   for (const a of order) {
     const state: State =
@@ -156,9 +163,10 @@ export function widgetModel(
       tokensIn += a.in;
       tokensOut += a.out;
     }
+    const p = previews[`${a.key}|${a.status}`] ?? previews[a.key];
+    if (state === 'null' || state === 'skipped') lostReason ??= p?.error;
     if (agents.length >= WIDGET_MAX_AGENTS) continue;
     const run = slots ? (a.run ?? (a.end !== null ? a.end : null)) : a.start;
-    const p = previews[`${a.key}|${a.status}`] ?? previews[a.key];
     const result = p?.result ?? '';
     agents.push([
       a.label,
@@ -174,11 +182,16 @@ export function widgetModel(
     ]);
   }
 
+  const missing = end?.ok
+    ? fmtLost(order.length, counts.ok + counts.cached, counts.null + counts.skipped, dropped.length)
+    : '';
+  const why = lostReason ?? dropped[0];
   return {
     runId: snap.runId,
     name: runStart?.name ?? snap.runId,
-    status: end ? (end.ok ? 'done' : 'failed') : 'running',
+    status: end ? (end.ok ? 'done' : interrupted ? 'interrupted' : 'failed') : 'running',
     error: end?.error ?? '',
+    warning: missing && why ? `${missing} First reason: ${why.slice(0, 300)}` : missing,
     dur: Math.max((end?.t ?? Math.max(snap.now, last)) - t0, 0),
     runner: runStart ? runStart.runner.replace(/Runner$/, '').toLowerCase() : '',
     concurrency: runStart?.concurrency ?? null,
@@ -197,7 +210,7 @@ export function widgetModel(
 export function vizWidget(model: WidgetModel): string {
   const c = model.counts;
   const total = Object.values(c).reduce((a, b) => a + b, 0);
-  const statusText = model.status === 'done' ? 'done' : model.status === 'failed' ? 'failed' : 'running';
+  const statusText = model.warning ? 'done, degraded' : model.status;
   const parts = [
     c.running ? `${c.running} running` : '',
     c.queued ? `${c.queued} queued` : '',
@@ -217,8 +230,9 @@ export function vizWidget(model: WidgetModel): string {
     .join(' · ');
   return `<style>${STYLE}</style>
 <h2 class="sr-only">${escapeText(summary)}</h2>
-<div class="mzw-cap"><span class="mzw-pill mzw-${model.status}">${escapeText(statusText)}</span><span>${escapeText(model.name)}</span><span class="mzw-muted">${escapeText(caption)}</span></div>
+<div class="mzw-cap"><span class="mzw-pill mzw-${model.warning ? 'degraded' : model.status}">${escapeText(statusText)}</span><span>${escapeText(model.name)}</span><span class="mzw-muted">${escapeText(caption)}</span></div>
 ${model.error ? `<div class="mzw-err">${escapeText(model.error)}</div>` : ''}
+${model.warning ? `<div class="mzw-warn">${escapeText(model.warning)}</div>` : ''}
 <div class="mzw-cards">${card('Agents', String(total), parts.join(' · ') || 'none yet')}${card('Duration', fmtDur(model.dur), model.status === 'running' ? 'snapshot' : 'start to end')}${card('Tokens', fmtTok(model.tokensIn + model.tokensOut), `${fmtTok(model.tokensIn)} in · ${fmtTok(model.tokensOut)} out`)}${model.concurrency !== null ? card('Concurrency', String(model.concurrency), 'most agents at one time') : ''}</div>
 <div class="mzw-legend"><span><i class="mzw-sw-wait"></i>queued</span><span><i class="mzw-sw k-running"></i>running</span><span><i class="mzw-sw k-ok"></i>ok</span><span><i class="mzw-sw k-null"></i>null</span><span><i class="mzw-sw k-skipped"></i>skipped</span><span><i class="mzw-sw k-cached"></i>cached</span></div>
 <div id="mzw-tl"></div>
@@ -233,8 +247,8 @@ const STYLE = `
 .mzw-cap{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px;color:var(--text-primary);margin:0.5rem 0 0.75rem}
 .mzw-muted{color:var(--text-muted);font-size:12px}
 .mzw-pill{font-size:12px;padding:2px 10px;border-radius:var(--radius);background:var(--surface-1);color:var(--text-secondary)}
-.mzw-done{background:var(--bg-success);color:var(--text-success)}.mzw-failed{background:var(--bg-danger);color:var(--text-danger)}
-.mzw-err{color:var(--text-danger);font-size:13px;margin-bottom:0.75rem}
+.mzw-done{background:var(--bg-success);color:var(--text-success)}.mzw-degraded{background:var(--bg-warning);color:var(--text-warning)}.mzw-failed,.mzw-interrupted{background:var(--bg-danger);color:var(--text-danger)}
+.mzw-err{color:var(--text-danger);font-size:13px;margin-bottom:0.75rem}.mzw-warn{color:var(--text-warning);font-size:13px;margin-bottom:0.75rem;overflow-wrap:anywhere}
 .mzw-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:1rem}
 .mzw-card{background:var(--surface-1);border-radius:var(--radius);padding:12px 14px}
 .mzw-k{font-size:13px;color:var(--text-secondary)}.mzw-v{font-size:22px;font-weight:500;color:var(--text-primary)}.mzw-s{font-size:12px;color:var(--text-muted)}
