@@ -8,8 +8,10 @@ import { agentCommandEnv } from './git-env.js';
 import { runProcess } from './run-process.js';
 import { LEGACY_STATE_DIR, STATE_DIR } from './state-dir.js';
 
-/** Never entered from above, tracked or not. The state directory holds a copy of the repository per writer. */
-const SKIP_DIRS = new Set(['.git', 'node_modules', STATE_DIR, LEGACY_STATE_DIR]);
+/** Never entered from above, tracked or not. */
+const SKIP_DIRS = new Set(['.git', 'node_modules']);
+/** What runs write into the state directory: their records, and a copy of the repository per writer. */
+const RUN_OUTPUT = new Set(['runs', 'worktrees', 'evals']);
 const FILE_CAP = 50_000;
 const GIT_TIMEOUT_MS = 30_000;
 const STAT_BATCH = 256;
@@ -24,8 +26,11 @@ export interface FileListing {
 }
 
 const toPosix = (p: string) => p.split(path.sep).join('/');
-/** `rel` lies in one of those directories. */
-export const skippedPath = (rel: string) => rel.split('/').some((part) => SKIP_DIRS.has(part));
+const isStateDir = (name: string | undefined) => name === STATE_DIR || name === LEGACY_STATE_DIR;
+const isSkipped = (name: string, parent: string | undefined) =>
+  SKIP_DIRS.has(name) || (RUN_OUTPUT.has(name) && isStateDir(parent));
+/** `rel` lies in a directory that is not entered. */
+const skippedPath = (rel: string) => rel.split('/').some((part, i, all) => isSkipped(part, all[i - 1]));
 
 function git(cwd: string, args: string[], signal?: AbortSignal) {
   return runProcess('git', args, { cwd, timeout: GIT_TIMEOUT_MS, signal, env: agentCommandEnv() });
@@ -75,7 +80,7 @@ export async function listFiles(
       if (full()) return;
       const abs = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name)) await walk(abs);
+        if (!isSkipped(e.name, relOf(dir).split('/').at(-1))) await walk(abs);
       } else if (e.isFile() && keep(relOf(abs))) out.files.push(relOf(abs));
     }
   };
@@ -85,7 +90,7 @@ export async function listFiles(
     if (!listed) return walk(dir);
     out.byGit = true;
     if (listed.cut) out.capped = true;
-    const wanted = listed.paths.filter((p) => !skippedPath(p));
+    const wanted = listed.paths.filter((p) => !skippedPath(relOf(path.join(dir, p))));
     for (let i = 0; i < wanted.length && !full(); i += STAT_BATCH) {
       const batch = wanted.slice(i, i + STAT_BATCH).map((p) => path.join(dir, p));
       // A deleted file is still listed and has no stat. A submodule or nested repository is one entry, its
@@ -113,17 +118,32 @@ export async function listFiles(
   return out;
 }
 
-/** One sentence naming what git ignores under `dir`, where the text may still be; '' when nothing is. */
-export async function ignoredNote(root: string, dir: string, signal?: AbortSignal): Promise<string> {
+/**
+ * One sentence naming what git ignores under `dir`, where the text may still be; '' when nothing is. `searched`
+ * are files, relative to `root`, that were searched although git ignores them.
+ */
+export async function ignoredNote(
+  root: string,
+  dir: string,
+  signal?: AbortSignal,
+  searched: readonly string[] = [],
+): Promise<string> {
   const args = ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'];
   const res = await git(dir, args, signal).catch(() => undefined);
   signal?.throwIfAborted();
   if (res?.code !== 0) return '';
-  const paths = res.stdout.split('\0').filter((p) => p !== '' && !skippedPath(p));
+  // The state directory is worth a name only where it has more than what runs write.
+  const onlyRuns = async (p: string) =>
+    isStateDir(path.basename(p)) &&
+    (await fs.readdir(path.join(dir, p)).catch(() => [])).every((name) => RUN_OUTPUT.has(name));
+  const relOf = (p: string) => toPosix(path.join(path.relative(root, dir), p));
+  const paths: string[] = [];
+  for (const p of res.stdout.split('\0'))
+    if (p !== '' && !skippedPath(p) && !searched.includes(relOf(p)) && !(await onlyRuns(p))) paths.push(p);
   const dirs = paths.filter((p) => p.endsWith('/'));
   const files = paths.length - dirs.length;
   if (paths.length === 0) return '';
-  const named = dirs.slice(0, 5).map((p) => toPosix(path.join(path.relative(root, dir), p)));
+  const named = dirs.slice(0, 5).map(relOf);
   const parts = [
     ...(named.length > 0 ? [named.join(', ')] : []),
     ...(dirs.length > named.length ? [`${dirs.length - named.length} more directories`] : []),

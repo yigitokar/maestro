@@ -325,29 +325,102 @@ function shortList(names: string[], max = 3): string {
   return names.slice(0, max).join(', ') + (more > 0 ? ` and ${more} more` : '');
 }
 
+const WILDCARD = /[*?{]/;
+
+/** The directory a glob names before its first wildcard: "dist" for "dist/**\/*.js", '.' for "*.ts". */
+function globBase(pattern: string): string {
+  const parts = pattern.split('/').slice(0, -1);
+  const wild = parts.findIndex((part) => WILDCARD.test(part));
+  return (wild === -1 ? parts : parts.slice(0, wild)).join('/') || (pattern.startsWith('/') ? '/' : '.');
+}
+
+/** A glob as it is matched, from `root`: "./src//*.ts" and an absolute one inside `root` name files too. */
+function plainGlob(pattern: string, root: string): string {
+  const own = toPosix(root);
+  const absolute = pattern === own || pattern.startsWith(`${own}/`);
+  return path.posix.normalize(absolute ? pattern.slice(own.length + 1) : pattern);
+}
+
+const contains = (dir: string, abs: string) => {
+  const rel = path.relative(dir, abs);
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+};
+
+const statOf = (abs: string) => fs.stat(abs).catch(() => undefined);
+
+/**
+ * What a glob without wildcards names. Such a file is found although git ignores it, and a symlink to a file
+ * is one too. For a directory, `hint` says how to get at what is in it.
+ */
+async function namedByGlob(root: string, abs: string): Promise<{ file?: string; hint?: string }> {
+  const stat = await statOf(abs);
+  const rel = toPosix(path.relative(root, abs));
+  if (stat?.isFile()) return { file: rel };
+  if (!stat?.isDirectory()) return {};
+  return { hint: `${rel || '.'} is a directory: use "${path.posix.join(rel, '**')}".` };
+}
+
+/** What a grep searches: `from`, when it is a file, or the files under it, as far as the glob lets them through. */
+async function grepFiles(root: string, from: string, given: string | undefined, signal: AbortSignal) {
+  const rel = toPosix(path.relative(root, from));
+  let glob = plainGlob(given ?? '**', root);
+  // A glob with a slash is read from the working directory. With a path it may be meant from there, and one
+  // that starts with "../" always is.
+  const above = rel === '' ? 0 : rel.length + 1;
+  const out = above > 0 && glob.startsWith('../');
+  if (out) glob = path.posix.join(rel, glob);
+  const re = globToRegExp(glob);
+  const keep = (file: string) => {
+    if (out) return re.test(file);
+    if (!glob.includes('/')) return re.test(path.posix.basename(file));
+    return re.test(file) || re.test(file.slice(above));
+  };
+  const none: FileListing = { files: [], capped: false, byGit: false };
+  if (!(await fs.stat(from)).isDirectory())
+    return { ...none, files: keep(rel) ? [rel] : [], named: true, rel, start: from, hints: [] };
+
+  // "dist/**" names a directory as well as path does, so what is in it is searched although git ignores it.
+  const base = globBase(glob);
+  const target = resolveInside(root, base);
+  let start: string | undefined;
+  for (const dir of out ? [target] : [target, path.resolve(from, base)]) {
+    const inner = contains(from, dir) ? dir : !out && contains(dir, from) ? from : undefined;
+    if (inner && (await statOf(inner))?.isDirectory()) start ??= inner;
+  }
+  if (!start) {
+    const elsewhere = !contains(from, target) && (await statOf(target))?.isDirectory();
+    const hint = `The glob leads to ${base}, which is not in ${rel}. Give path "${base}" to search there.`;
+    return { ...none, named: false, rel, start: from, hints: elsewhere ? [hint] : [] };
+  }
+  const listing = await listFiles(root, start, keep, signal);
+  const files = new Set(listing.files);
+  const hints: string[] = [];
+  if (!WILDCARD.test(glob))
+    for (const abs of [path.resolve(root, glob), path.resolve(from, glob)]) {
+      const { file, hint } = contains(from, abs) ? await namedByGlob(root, abs) : {};
+      if (file) files.add(file);
+      if (hint) hints.push(hint);
+    }
+  return { ...listing, files: [...files], named: false, rel, start, hints: [...new Set(hints)] };
+}
+
 const grepTool: ToolDef = {
   name: 'grep',
   description:
     'Search file contents with a JavaScript regular expression. path (null = working directory) may be a ' +
     'file or directory; glob (null = all files) filters file paths, e.g. "**/*.ts". Skips .git, ' +
-    'node_modules, files ignored by git and files over 2 MB; name one of them in path to search it ' +
-    'anyway. Returns "file:line:text" lines.',
+    'node_modules, the runs, worktrees and evals in .megaswarm, files ignored by git and files over 2 MB; ' +
+    'name one of them in path (or in glob, unless it is too large) to search it anyway. Returns ' +
+    '"file:line:text" lines.',
   inputSchema: strictObject({ pattern: { type: 'string' }, path: nullableString, glob: nullableString }),
   write: false,
   async run(input, ctx) {
     const pattern = str(input, 'pattern');
     new RegExp(pattern); // a bad pattern is answered here, with the message of the engine
     const root = path.resolve(ctx.cwd);
-    const start = resolveInside(root, optStr(input, 'path') ?? '.');
-    const glob = optStr(input, 'glob');
-    const globRe = glob ? globToRegExp(glob) : undefined;
-    const keep = (rel: string) =>
-      !globRe || globRe.test(glob!.includes('/') ? rel : path.posix.basename(rel));
-    const named = !(await fs.stat(start)).isDirectory();
-    const rel = toPosix(path.relative(root, start));
-    const listing: FileListing = named
-      ? { files: keep(rel) ? [rel] : [], capped: false, byGit: false }
-      : await listFiles(root, start, keep, ctx.signal);
+    const from = resolveInside(root, optStr(input, 'path') ?? '.');
+    const listing = await grepFiles(root, from, optStr(input, 'glob'), ctx.signal);
+    const { named, rel } = listing;
     const sizeCap = named ? GREP_NAMED_FILE_SIZE_CAP : GREP_FILE_SIZE_CAP;
     const found = await searchFiles(
       { root, files: listing.files, pattern, matchCap: GREP_MATCH_CAP, lineCap: LINE_CAP, sizeCap },
@@ -367,40 +440,41 @@ const grepTool: ToolDef = {
     if (named && found.binary > 0) notes.push(`${rel} is a binary file and was not searched.`);
     if (found.unreadable > 0) notes.push(`${found.unreadable} files could not be read.`);
     if (listing.capped)
-      notes.push(`Only the first ${listing.files.length} files were searched; narrow path or glob.`);
+      notes.push(
+        `There are more files than could be listed; ${listing.files.length} were searched. Narrow path or glob.`,
+      );
     if (found.matches.length > 0) return [capOutput(found.matches.join('\n')), ...notes].join('\n');
-    const ignored = listing.byGit ? await ignoredNote(root, start, ctx.signal) : '';
-    return ['No matches.', ...notes, ...(ignored ? [ignored] : [])].join('\n');
+    const ignored = listing.byGit ? await ignoredNote(root, listing.start, ctx.signal, listing.files) : '';
+    return ['No matches.', ...listing.hints, ...notes, ...(ignored ? [ignored] : [])].join('\n');
   },
 };
-
-/** The directory a glob names before its first wildcard: "dist" for "dist/**\/*.js", '.' for "*.ts". */
-function globBase(pattern: string): string {
-  const parts = pattern.split('/').slice(0, -1);
-  const wild = parts.findIndex((part) => /[*?{]/.test(part));
-  return (wild === -1 ? parts : parts.slice(0, wild)).join('/') || (pattern.startsWith('/') ? '/' : '.');
-}
 
 const globTool: ToolDef = {
   name: 'glob',
   description:
     'List files whose path (relative to the working directory) matches a glob: ** (any depth), * , ?, ' +
-    '{a,b}. Skips .git, node_modules and files ignored by git, unless the pattern starts with such a ' +
-    'directory ("dist/**"). Sorted.',
+    '{a,b}. Skips .git, node_modules, the runs, worktrees and evals in .megaswarm and files ignored by ' +
+    'git, unless the pattern starts with such a directory ("dist/**") or names one file (".env"). Sorted.',
   inputSchema: strictObject({ pattern: { type: 'string' } }),
   write: false,
   async run(input, ctx) {
-    const pattern = str(input, 'pattern');
-    const re = globToRegExp(pattern);
     const root = path.resolve(ctx.cwd);
+    const pattern = plainGlob(str(input, 'pattern'), root);
+    const re = globToRegExp(pattern);
+    if (!WILDCARD.test(pattern)) {
+      const { file, hint } = await namedByGlob(root, resolveInside(root, pattern));
+      return file ?? `No files matched.${hint ? ` ${hint}` : ''}`;
+    }
     const start = resolveInside(root, globBase(pattern));
-    if (!(await fs.stat(start).catch(() => undefined))?.isDirectory()) return 'No files matched.';
+    if (!(await statOf(start))?.isDirectory()) return 'No files matched.';
     const listing = await listFiles(root, start, (rel) => re.test(rel), ctx.signal);
     const matches = listing.files.sort();
-    const capped = listing.capped ? `\nOnly the first ${matches.length} files were listed.` : '';
+    const capped = listing.capped
+      ? '\nThere are more files than could be listed; start the pattern with a directory to narrow it.'
+      : '';
     if (matches.length === 0) {
       const ignored = listing.byGit ? await ignoredNote(root, start, ctx.signal) : '';
-      return `No files matched.${ignored ? `\n${ignored}` : ''}`;
+      return `No files matched.${capped}${ignored ? `\n${ignored}` : ''}`;
     }
     const shown = matches.slice(0, GLOB_RESULT_CAP);
     let out = shown.join('\n');
