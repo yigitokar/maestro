@@ -88,13 +88,163 @@ describe('files git ignores', () => {
       'src/types.gen.ts:1:onlyInGenerated',
     );
     expect(await grep('verifyToken', { path: 'dist' })).toContain('dist/bundle.js:1:');
+    expect(await grep('verifyToken', { glob: 'dist/**/*.js' })).toContain('dist/bundle.js:1:');
+    expect(await grep('verifyToken', { glob: 'none/*.js' })).toBe('No matches.');
     expect(await grep('verifyToken', { path: '.megaswarm/worktrees/r' })).toContain('src/auth.ts:1:');
     expect(await glob('dist/**')).toBe('dist/bundle.js');
+  });
+
+  it('are found by their exact name, and a directory says how to list it', async () => {
+    expect(await glob('src/types.gen.ts')).toBe('src/types.gen.ts');
+    expect(await glob('dist/bundle.js')).toBe('dist/bundle.js');
+    expect(await glob('src/auth.js')).toBe('No files matched.');
+    expect(await glob('src')).toBe('No files matched. src is a directory: use "src/**".');
+  });
+
+  it('are searched when the glob is their exact name', async () => {
+    await write({ '.env.gen.ts': 'KEY=1\n', 'src/.env.gen.ts': 'KEY=2\n' });
+    expect(await grep('onlyIn', { glob: 'src/types.gen.ts' })).toBe('src/types.gen.ts:1:onlyInGenerated');
+    expect(await grep('KEY', { glob: '.env.gen.ts' })).toBe('.env.gen.ts:1:KEY=1');
+    expect(await grep('KEY', { path: 'src', glob: '.env.gen.ts' })).toBe('src/.env.gen.ts:1:KEY=2');
+    // It was searched, so it is not among what was not.
+    expect(await grep('none', { path: 'src', glob: 'src/types.gen.ts' })).toBe(
+      'No matches.\nNot searched because git ignores it: 1 file. Name a path to search it anyway.',
+    );
+  });
+
+  it('are searched when the glob names their directory below the path', async () => {
+    await write({ 'packages/api/dist/out.js': 'built()\n' });
+    expect(await grep('verifyToken', { path: '.', glob: 'dist/**' })).toContain('dist/bundle.js:1:');
+    expect(await grep('built', { path: 'packages/api', glob: 'dist/*.js' })).toBe(
+      'packages/api/dist/out.js:1:built()',
+    );
+    expect(await grep('built', { path: 'packages', glob: 'packages/api/dist/**' })).toBe(
+      'packages/api/dist/out.js:1:built()',
+    );
   });
 
   it('are all there is when the working directory itself is ignored', async () => {
     expect(await grep('verifyToken', {}, path.join(dir, 'dist'))).toContain('bundle.js:1:');
   });
+});
+
+describe('a glob', () => {
+  beforeEach(async () => {
+    await repo({ 'AGENTS.md': 'rules\n', 'packages/api/src/x.ts': 'needle\n', 'src/a.ts': 'needle\n' });
+    await fs.symlink('AGENTS.md', path.join(dir, 'CLAUDE.md'));
+  });
+
+  it.each([
+    ['./src/**/*.ts', 'src/a.ts'],
+    ['src//*.ts', 'src/a.ts'],
+    ['packages/../src/*.ts', 'src/a.ts'],
+    ['./src/a.ts', 'src/a.ts'],
+    ['ROOT/src/*.ts', 'src/a.ts'],
+    ['ROOT/src/a.ts', 'src/a.ts'],
+  ])('finds the same files however it is written: %s', async (pattern, file) => {
+    const written = pattern.replace('ROOT', dir);
+    expect(await glob(written)).toBe(file);
+    expect(await grep('needle', { glob: written })).toBe(`${file}:1:needle`);
+  });
+
+  it('that names a symlink to a file finds it', async () => {
+    expect(await glob('CLAUDE.md')).toBe('CLAUDE.md');
+    expect(await grep('rules', { glob: 'CLAUDE.md' })).toBe('CLAUDE.md:1:rules');
+  });
+
+  it('may be meant from the path that is given with it', async () => {
+    const found = 'packages/api/src/x.ts:1:needle';
+    expect(await grep('needle', { path: 'packages/api', glob: 'src/**/*.ts' })).toBe(found);
+    expect(await grep('needle', { path: 'packages/api', glob: 'packages/*/src/*.ts' })).toBe(found);
+    expect(await grep('needle', { path: 'packages/api', glob: 'src/x.ts' })).toBe(found);
+    expect(await grep('needle', { path: 'packages/api', glob: 'lib/**' })).toBe('No matches.');
+  });
+
+  it('that leads out of the given path says where to search instead', async () => {
+    await repo({ 'packages/web/src/y.ts': 'needle\n', 'src/deep/z.ts': 'needle\n', 'z.ts': 'needle\n' });
+    const search = (where: string, glob: string) => grep('needle', { path: where, glob });
+    const instead = (base: string, given: string) =>
+      `No matches.\nThe glob leads to ${base}, which is not in ${given}. Give path "${base}" to search there.`;
+    for (const pattern of ['../web/**', './../web/src/y.ts', 'packages/web/**'])
+      expect(await search('packages/api', pattern)).toMatch(/^No matches\.\n.* Give path "packages\/web/);
+    expect(await search('packages/api', '../web/**')).toBe(instead('packages/web', 'packages/api'));
+    expect(await search('src', '../z.ts')).toBe(instead('.', 'src'));
+    expect(await search('packages/api', '../api/src/*.ts')).toBe('packages/api/src/x.ts:1:needle');
+    expect(await search('packages/api', '../none/**')).toBe('No matches.');
+  });
+
+  it('that names a directory says how to search in it', async () => {
+    for (const name of ['src', 'src/', './src'])
+      expect(await grep('needle', { glob: name })).toBe('No matches.\nsrc is a directory: use "src/**".');
+    expect(await glob('src/')).toBe('No files matched. src is a directory: use "src/**".');
+    for (const name of ['.', './', dir, `${dir}/`]) {
+      expect(await glob(name)).toBe('No files matched. . is a directory: use "**".');
+      expect(await grep('needle', { glob: name })).toBe('No matches.\n. is a directory: use "**".');
+    }
+  });
+
+  it('that leads out of the working directory is refused', async () => {
+    for (const pattern of ['../**', '/src/*.ts', '../x.ts', `${dir}-other/*.ts`]) {
+      await expect(glob(pattern)).rejects.toThrow('path is outside the working directory');
+      await expect(grep('needle', { glob: pattern })).rejects.toThrow('outside the working directory');
+      const above = pattern.replace(/^\.\.\//, '../../');
+      await expect(grep('needle', { path: 'src', glob: above })).rejects.toThrow('outside the working');
+    }
+  });
+});
+
+describe('the state directory', () => {
+  const own = {
+    '.megaswarm/workflows/audit.js': 'needle\n',
+    '.megaswarm/tools/find.js': 'needle\n',
+    '.maestro/login.yaml': 'needle\n',
+  };
+  const written = {
+    '.megaswarm/runs/r/script.js': 'needle\n',
+    '.megaswarm/worktrees/r/w/src/a.ts': 'needle\n',
+    '.megaswarm/evals/e.json': 'needle\n',
+    '.maestro/runs/r/script.js': 'needle\n',
+  };
+  const found = Object.keys(own).sort();
+
+  it.each(['in a repository', 'without git'])(
+    '%s has the files of its owner and not those of runs',
+    async (where) => {
+      if (where === 'in a repository') await repo(own);
+      else await write(own);
+      await write(written);
+      expect(await grep('needle')).toBe(found.map((file) => `${file}:1:needle`).join('\n'));
+      expect(await glob('**/*.{js,yaml,ts,json}')).toBe(found.join('\n'));
+      expect(await grep('needle', { path: '.megaswarm' })).toBe(
+        '.megaswarm/tools/find.js:1:needle\n.megaswarm/workflows/audit.js:1:needle',
+      );
+      expect(await grep('needle', { path: '.megaswarm/runs' })).toBe('.megaswarm/runs/r/script.js:1:needle');
+    },
+  );
+
+  it('is named as ignored only when it has more than runs', async () => {
+    await repo({ '.gitignore': '.megaswarm/\n', 'a.ts': 'x\n' });
+    await write({ '.megaswarm/runs/r/script.js': 'needle\n' });
+    expect(await grep('needle')).toBe('No matches.');
+    await write({ '.megaswarm/workflows/audit.js': 'needle\n' });
+    expect(await grep('needle')).toContain('Not searched because git ignores it: .megaswarm/. Name a path');
+    expect(await grep('needle', { path: '.megaswarm' })).toBe('.megaswarm/workflows/audit.js:1:needle');
+  });
+});
+
+it('says that the list of files was cut, also when nothing matched', async () => {
+  await repo({ 'src/real.ts': 'needle\n' });
+  // Longer than what is read of `git ls-files`, without creating the files.
+  const blob = git(dir, 'rev-parse', 'HEAD:src/real.ts').trim();
+  const deep = Array(4).fill('d'.repeat(240)).join('/');
+  const index = Array.from({ length: 11_500 }, (_, i) => `100644 ${blob}\tapp/${deep}/f${i}.txt\n`);
+  execFileSync('git', ['update-index', '--index-info'], { cwd: dir, input: index.join('') });
+  const more = 'There are more files than could be listed; start the pattern with a directory to narrow it.';
+  expect(await glob('**/real.ts')).toBe(`No files matched.\n${more}`);
+  expect(await glob('src/*.ts')).toBe('src/real.ts');
+  expect(await grep('needle')).toBe(
+    'No matches.\nThere are more files than could be listed; 0 were searched. Narrow path or glob.',
+  );
 });
 
 it('finds new files, and code in a nested repository and in a submodule', async () => {

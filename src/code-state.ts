@@ -7,7 +7,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { childGitEnv } from './git-env.js';
 import { runProcess } from './run-process.js';
-import { skippedPath } from './search.js';
+import { LEGACY_STATE_DIR, STATE_DIR } from './state-dir.js';
 import type { Entry } from './types.js';
 
 export interface CodeState {
@@ -26,6 +26,7 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 const BATCH = 64;
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const NOT_CODE = new Set(['.git', 'node_modules', STATE_DIR, LEGACY_STATE_DIR]);
 
 async function git(cwd: string, args: string[]): Promise<string | undefined> {
   // Without the optional locks, reading the status never gets in the way of the user's own git commands.
@@ -49,7 +50,7 @@ function blobId(content: string | Buffer, head: string | null): string {
  * forward slashes.
  */
 function isOwn(rel: string, cwd: string, stateDir: string): boolean {
-  if (skippedPath(rel)) return true;
+  if (rel.split('/').some((part) => NOT_CODE.has(part))) return true;
   return ['runs', 'evals'].some((name) => {
     const dir = path.relative(cwd, path.join(stateDir, name)).split(path.sep).join('/');
     return rel.startsWith(`${dir}/`);
