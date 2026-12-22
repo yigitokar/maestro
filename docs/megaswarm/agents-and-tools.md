@@ -18,7 +18,7 @@ icon: "wrench"
 | `effort` | `'low'`, `'medium'`, `'high'`, `'xhigh'` or `'max'`. |
 | `tools` | The names of the tools this agent may use. Default: the four read-only tools. |
 | `board` | A [shared message board](#shared-message-boards) name. Only agents that opt in receive the board tools. |
-| `isolation` | `'worktree'` gives the agent its own git worktree and branch, and allows write tools. |
+| `isolation` | `'worktree'` gives the agent its own git worktree and allows write tools. With a write tool it also gets its own branch. |
 
 `label` and `phase` are for display only. They are not part of the cache key, so renaming an agent does not make it run again on resume.
 
@@ -93,7 +93,7 @@ const result = await agent('Add input validation to src/cli.ts and commit it.', 
 })
 ```
 
-What Megaswarm does for an isolated agent:
+What Megaswarm does for an isolated agent that has a write tool:
 
 1. Creates a git worktree under `.megaswarm/worktrees/` on a new branch `wf/<runId>/<label>`.
 2. Runs the agent there. It cannot touch your checkout.

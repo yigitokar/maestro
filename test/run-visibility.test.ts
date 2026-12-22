@@ -1,7 +1,8 @@
 // A run that lost agents must not look like a clean one: WorkflowResult, WorkflowInspect, the log and the
 // CLI all say how much is missing and why.
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -167,6 +168,28 @@ return r.findings.map((f) => f);`;
       failures: [{ reason: 'boom', count: 1, where: ['x'] }],
     });
   });
+});
+
+it('WorkflowResult says where the edits of an isolated agent without a write tool are', async () => {
+  const cwd = await tmp();
+  vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd });
+  git('init', '-q');
+  git('commit', '-q', '--allow-empty', '-m', 'init');
+  // As a Codex agent can: it has its own shell, whatever tools it was given.
+  const runner = new FakeRunner(async (req) => {
+    await writeFile(path.join(req.cwd, 'fix.txt'), 'the fix\n');
+    return { result: 'fixed' };
+  });
+  const client = await connect({ cwd, runner });
+  const script = `${META}return await agent('fix it', { isolation: 'worktree' });`;
+  const { reply } = await runOverMcp(client, script);
+  expect(reply.result).toBe('fixed');
+  const line = (reply.logs as string[]).find((l) => l.startsWith('dirty worktree kept: '))!;
+  expect(line).toMatch(/no write tool, so its changes are on no branch; with one, for example tools: \[/);
+  const kept = /kept: (\S+)/.exec(line)![1]!;
+  expect(await readFile(path.join(kept, 'fix.txt'), 'utf8')).toBe('the fix\n');
 });
 
 describe('inspect', () => {

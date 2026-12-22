@@ -4,9 +4,11 @@
 // dirty ones are kept for `gc`; writer hand-off is verified from git, never from the agent's word.
 
 import { execFile, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { childGitEnv } from './git-env.js';
+import { processAlive, runOwner } from './run-writer.js';
 import { LEGACY_STATE_DIR, resolveStateDir, STATE_DIR } from './state-dir.js';
 import { type Entry, MegaswarmError } from './types.js';
 
@@ -172,12 +174,17 @@ function sanitizeComponent(s: string): string {
   return out;
 }
 
+/** The run's part of its branch names. */
+function runPart(runId: string): string {
+  return sanitizeComponent(runId) || 'run';
+}
+
 /**
  * 'wf/<runId>/<label>' (spec 3.6, Seviye 4): a labelled writer gets exactly its (sanitized) label,
  * independent of call order. Only the unlabelled fallback 'agent-<hash8>' carries '-<n>' for n > 0.
  */
 export function branchNameFor(runId: string, label: string | undefined, hash: string, n: number): string {
-  const run = sanitizeComponent(runId) || 'run';
+  const run = runPart(runId);
   const labelled = label !== undefined ? sanitizeComponent(label) : '';
   if (labelled) return `wf/${run}/${labelled}`;
   const fallback = `agent-${sanitizeComponent(hash.slice(0, 8)) || 'x'}`;
@@ -201,6 +208,50 @@ function matchesTip(cwd: string, branch: string, commitSha: string): boolean {
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// what live runs are using, so that `gc` in another process leaves it alone
+
+interface InUse {
+  /** The branches wf/<run>/…; a run also uses those of a run it was replayed from. */
+  run: string;
+  /** The worktrees under this directory. */
+  root?: string;
+}
+
+/**
+ * One file for each InUse, named after its process: <pid>-<uuid>. The git directory is the one place that
+ * all checkouts share; a run may have been started in a linked worktree or with another state directory.
+ */
+function inUseDir(commonDir: string): string {
+  return path.join(commonDir, 'megaswarm', 'in-use');
+}
+
+/** What live processes use, and the files that dead ones left. Undefined: one uses something unknown. */
+async function readInUse(commonDir: string): Promise<{ live: Array<InUse | undefined>; stale: string[] }> {
+  const live: Array<InUse | undefined> = [];
+  const stale: string[] = [];
+  for (const name of await fs.readdir(inUseDir(commonDir)).catch(() => [])) {
+    const file = path.join(inUseDir(commonDir), name);
+    const pid = Number(/^([1-9]\d*)-/.exec(name)?.[1]);
+    if (pid && !processAlive(pid)) {
+      stale.push(file);
+      continue;
+    }
+    try {
+      const use = JSON.parse(await fs.readFile(file, 'utf8')) as Partial<InUse> | null;
+      live.push(typeof use?.run === 'string' ? { run: use.run, root: use.root } : undefined);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') live.push(undefined); // being written
+    }
+  }
+  return { live, stale };
+}
+
+/** The <run> of wf/<run>/<label>. */
+function runOfBranch(branch: string): string {
+  return branch.split('/')[1] ?? '';
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -230,6 +281,8 @@ export interface IsolationOptions {
   log?: (m: string) => void;
   /** default false */
   symlinkNodeModules?: boolean;
+  /** Keep `gc`, also in other processes, away from the worktrees and branches of this run until release(). */
+  live?: boolean;
 }
 
 export interface OpenSpec {
@@ -249,7 +302,10 @@ interface Ctx extends RepoInfo {
 export class Isolation {
   private readonly opts: IsolationOptions;
   private readonly log: (m: string) => void;
+  private repo?: Promise<RepoInfo>;
   private ctx?: Promise<Ctx>;
+  /** The files that say what this run is using, by content. */
+  private readonly inUse = new Map<string, Promise<string | undefined>>();
   /** lower-cased branch name → key that claimed it (spec Seviye 4: sibling writers never share a branch) */
   private readonly claims = new Map<string, { key: string; branch: string }>();
   /** Previously successful branches whose recorded hand-off could not be verified. */
@@ -260,14 +316,53 @@ export class Isolation {
     this.log = opts.log ?? (() => {});
   }
 
+  private info(): Promise<RepoInfo> {
+    this.repo ??= repoInfo(this.opts.repoDir);
+    this.repo.catch(() => {
+      this.repo = undefined;
+    });
+    return this.repo;
+  }
+
+  /** Tell `gc` what this run is using. Never rejects: without it only `gc` is less careful. */
+  private use(what: InUse): Promise<unknown> {
+    if (!this.opts.live) return Promise.resolve();
+    const content = JSON.stringify(what);
+    let written = this.inUse.get(content);
+    if (!written) {
+      written = (async () => {
+        const dir = inUseDir((await this.info()).commonDir);
+        const file = path.join(dir, `${process.pid}-${randomUUID()}`);
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(file, content);
+        return file;
+      })().catch((err: unknown) => {
+        this.log(`do not run gc --delete during this run, it cannot see it: ${String(err)}`);
+        return undefined;
+      });
+      this.inUse.set(content, written);
+    }
+    return written;
+  }
+
+  /** The run is over: `gc` may collect what it left. */
+  async release(): Promise<void> {
+    for (const written of this.inUse.values()) {
+      const file = await written;
+      if (file) await fs.rm(file, { force: true }).catch(() => {});
+    }
+    this.inUse.clear();
+  }
+
   private context(): Promise<Ctx> {
     this.ctx ??= (async () => {
-      const info = await repoInfo(this.opts.repoDir);
+      const info = await this.info();
       const root = this.opts.worktreeRoot
         ? await realpathOrSelf(path.resolve(this.opts.worktreeRoot))
         : path.join(resolveStateDir(info.toplevel), 'worktrees', this.opts.runId);
       await fs.mkdir(root, { recursive: true });
       const realRoot = await fs.realpath(root);
+      await this.use({ run: runPart(this.opts.runId), root: realRoot });
       // Keep nested worktrees out of the main checkout's status / `git add -A`.
       if (isUnder(realRoot, info.toplevel)) {
         const rel = path.relative(info.toplevel, realRoot).split(path.sep);
@@ -304,6 +399,7 @@ export class Isolation {
       return false;
     }
     this.claimBranch(key, branch);
+    void this.use({ run: runOfBranch(branch) });
     return true;
   }
 
@@ -552,7 +648,10 @@ class Lease implements WorktreeLease {
           ? `git status failed: ${statusError}`
           : await diffStat(wt, status).catch((err: unknown) => `git diff --stat failed: ${String(err)}`);
       res.dirty = { path: wt, diffStat: stat };
-      this.log(`dirty worktree kept: ${wt}${stat ? `\n${stat}` : ''}`);
+      const why = this.writer
+        ? ''
+        : ` (this agent has no write tool, so its changes are on no branch; with one, for example tools: ['write_file', 'edit_file', 'shell', 'git_commit'], they would be)`;
+      this.log(`dirty worktree kept: ${wt}${why}${stat ? `\n${stat}` : ''}`);
       return res;
     }
 
@@ -610,6 +709,8 @@ export interface GcResult {
   unmergedBranches: string[];
   /** worktree paths removed and branch names deleted (delete: true only) */
   removed: string[];
+  /** Worktree paths and branch names of runs that are still going: in no other list, and never removed. */
+  inUse: string[];
 }
 
 async function listBranches(cwd: string): Promise<string[]> {
@@ -637,9 +738,27 @@ async function mergedIntoHead(cwd: string, branch: string): Promise<boolean> {
 /** List (and with delete:true, collect) leftover worktrees and wf/* branches (spec 3.6 `workflow gc`). */
 export async function gc(opts: GcOptions): Promise<GcResult> {
   const info = await repoInfo(opts.repoDir);
+  const stateDir = resolveStateDir(info.toplevel);
   const root = opts.worktreeRoot
     ? await realpathOrSelf(path.resolve(opts.worktreeRoot))
-    : path.join(resolveStateDir(info.toplevel), 'worktrees');
+    : path.join(stateDir, 'worktrees');
+
+  /**
+   * Whether a run that is still going uses this. The lock of the run is asked too: a resumed run has not
+   * named its branches before it reaches them, and older versions name nothing.
+   */
+  const held = async (what: { worktree: string } | { branch: string }): Promise<boolean> => {
+    const uses = (use: InUse | undefined) =>
+      use === undefined ||
+      ('branch' in what
+        ? claimKey(what.branch).startsWith(claimKey(`wf/${use.run}/`))
+        : use.root !== undefined && isUnder(what.worktree, use.root));
+    if ((await readInUse(info.commonDir)).live.some(uses)) return true;
+    const run =
+      'branch' in what ? runOfBranch(what.branch) : path.relative(root, what.worktree).split(path.sep)[0]!;
+    return (await runOwner(path.join(stateDir, 'runs', run)))?.alive === true;
+  };
+  const inUse: string[] = [];
 
   const dirtyWorktrees: GcResult['dirtyWorktrees'] = [];
   const ours: string[] = [];
@@ -647,6 +766,10 @@ export async function gc(opts: GcOptions): Promise<GcResult> {
     if (wt.prunable || !existsSync(wt.path)) continue;
     const real = await fs.realpath(wt.path);
     if (!isUnder(real, root)) continue;
+    if (await held({ worktree: real })) {
+      inUse.push(real);
+      continue;
+    }
     ours.push(real);
     const status = await porcelain(real);
     if (status.length > 0) {
@@ -662,6 +785,10 @@ export async function gc(opts: GcOptions): Promise<GcResult> {
   const mergedBranches: string[] = [];
   const unmergedBranches: string[] = [];
   for (const b of await listBranches(info.toplevel)) {
+    if (await held({ branch: b })) {
+      inUse.push(b);
+      continue;
+    }
     ((await mergedIntoHead(info.toplevel, b)) ? mergedBranches : unmergedBranches).push(b);
   }
   const removed: string[] = [];
@@ -670,9 +797,10 @@ export async function gc(opts: GcOptions): Promise<GcResult> {
     await withRepoLock(info.commonDir, async () => {
       // Clean leftovers (crashed runs) go: they would otherwise pin their branches. A dirty worktree holds
       // work nobody committed, so it goes only with force (spec 3.6: never deleted automatically).
-      const dirty = new Set(dirtyWorktrees.map((w) => w.path));
+      // Both questions are asked again here: a run can have been resumed since the list was made.
       for (const wt of ours) {
-        if (dirty.has(wt) && !opts.force) continue;
+        if (await held({ worktree: wt })) continue;
+        if (!opts.force && (await porcelain(wt)).length > 0) continue;
         await unlinkNodeModules(wt);
         await git(info.toplevel, ['worktree', 'remove', '--force', wt]);
         removed.push(wt);
@@ -681,6 +809,7 @@ export async function gc(opts: GcOptions): Promise<GcResult> {
       // -D also for merged ones: `branch -d` refuses a cherry-picked (patch-merged) branch.
       const toDelete = opts.force ? [...mergedBranches, ...unmergedBranches] : mergedBranches;
       for (const b of toDelete) {
+        if (await held({ branch: b })) continue;
         try {
           await git(info.toplevel, ['branch', '-D', b]);
           removed.push(b);
@@ -689,9 +818,10 @@ export async function gc(opts: GcOptions): Promise<GcResult> {
         }
       }
       await removeEmptyDirs(root);
+      for (const file of (await readInUse(info.commonDir)).stale) await fs.rm(file, { force: true });
     });
   }
-  return { dirtyWorktrees, mergedBranches, unmergedBranches, removed };
+  return { dirtyWorktrees, mergedBranches, unmergedBranches, removed, inUse };
 }
 
 /** rmdir empty run directories under root (never removes anything with content). */

@@ -26,7 +26,7 @@ async function removeIfEmpty(directory: string): Promise<void> {
   }
 }
 
-function alive(pid: number): boolean {
+export function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -34,6 +34,22 @@ function alive(pid: number): boolean {
     // EPERM (or any other ambiguous result) is not evidence of a dead process.
     return !hasCode(error, 'ESRCH');
   }
+}
+
+/** <pid>-<uuid>, the name of an owner's marker. */
+const OWNER = /^([1-9]\d*)-[0-9a-f-]{36}$/;
+
+/**
+ * Who holds the lock of a run; undefined when nobody does. A dead owner means that the run was killed. A
+ * lock that cannot be read counts as held.
+ */
+export async function runOwner(runDir: string): Promise<{ pid?: number; alive: boolean } | undefined> {
+  const owners = await readdir(join(runDir, '.writer')).catch(() => []);
+  if (owners.length === 0) return undefined;
+  const match = OWNER.exec(owners[0]!);
+  if (owners.length !== 1 || !match) return { alive: true };
+  const pid = Number(match[1]);
+  return { pid, alive: processAlive(pid) };
 }
 
 /** Serialize local CLI and library writers through the final event and outcome writes. */
@@ -83,8 +99,8 @@ async function claim(runDir: string): Promise<() => Promise<void>> {
         continue;
       }
       const owner = owners[0]!;
-      const match = /^([1-9]\d*)-[0-9a-f-]{36}$/.exec(owner);
-      if (owners.length !== 1 || !match || alive(Number(match[1]))) throw busy;
+      const match = OWNER.exec(owner);
+      if (owners.length !== 1 || !match || processAlive(Number(match[1]))) throw busy;
       await release(lock, owner);
     }
     throw busy;

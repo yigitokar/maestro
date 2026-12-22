@@ -90,6 +90,11 @@ const PIPE_CLOSE_GRACE_MS = 100;
 const CODEX_COMMIT_INSTRUCTION =
   'Do not run git commit or git_commit: the Codex sandbox makes .git read-only. ' +
   'Leave your changes in the working tree; Megaswarm commits them when you finish successfully.';
+
+/** An isolated agent without a write tool has no branch (Lease in src/isolation.ts), so nothing to commit to. */
+const CODEX_NO_HANDOFF_INSTRUCTION =
+  'You work in a private copy of the repository. You may run commands that write files there, but changes ' +
+  'to it are not handed over: everything that matters has to be in your final message.';
 const BRIDGE_MCP_SERVER = 'megaswarm_tools';
 const MCP_LIST_TIMEOUT_MS = 15_000;
 /** How long one listing of the user's MCP servers is reused; a long-lived runner then notices changes. */
@@ -438,7 +443,8 @@ export class CodexRunner implements AgentRunner {
       // git_commit" is replaced, since here the runner commits.
       const system = req.system.replace(WRITER_COMMIT_INSTRUCTION, CODEX_COMMIT_INSTRUCTION);
       let prompt = `System instructions:\n${system}\n\nTask:\n${req.prompt}`;
-      if (req.isolated && system === req.system) prompt += `\n\n${CODEX_COMMIT_INSTRUCTION}`;
+      if (req.isolated && system === req.system)
+        prompt += `\n\n${writers.length > 0 ? CODEX_COMMIT_INSTRUCTION : CODEX_NO_HANDOFF_INSTRUCTION}`;
       if (customTools.length > 0 && bridgeEnabled) {
         prompt += `\n\nCustom tools available via the megaswarm_tools MCP server: ${customTools.map((t) => t.name).join(', ')}.`;
       }
@@ -556,7 +562,9 @@ export class CodexRunner implements AgentRunner {
       }
 
       req.signal.throwIfAborted();
-      if (req.isolated) {
+      // Without a write tool the checkout is detached: a commit there would leave it clean, and it would be
+      // removed with the changes. Uncommitted they are kept, and the run log says where.
+      if (writers.length > 0) {
         try {
           const gitOptions = { cwd: req.cwd, env, signal: req.signal, encoding: 'utf8' as const };
           const { stdout } = await execFileAsync('git', ['status', '--porcelain'], gitOptions);

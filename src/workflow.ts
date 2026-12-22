@@ -538,6 +538,7 @@ export function run(opts: RunOptions): RunHandle {
       worktreeRoot: opts.isolation?.worktreeRoot,
       symlinkNodeModules: opts.isolation?.symlinkNodeModules,
       log: (m) => emitLog(m),
+      live: true,
     });
     return isolation;
   }
@@ -844,7 +845,10 @@ export function run(opts: RunOptions): RunHandle {
       (v) => finish(true, v),
       (e) => finish(false, e),
     )
-    .finally(() => releaseWriter?.());
+    .finally(async () => {
+      await isolation?.release();
+      await releaseWriter?.();
+    });
   promise.catch(() => {});
 
   return {

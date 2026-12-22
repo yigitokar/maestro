@@ -156,7 +156,7 @@ Reopens the timeline for a saved or active run. This standalone viewer follows t
 megaswarm gc [--delete] [--force] [--cwd <dir>]
 ```
 
-Lists the worktrees and `wf/*` branches that writing agents left behind. `--delete` removes clean worktrees and merged branches. `--force` also removes worktrees with uncommitted work and unmerged branches.
+Lists the worktrees and `wf/*` branches that writing agents left behind. `--delete` removes clean worktrees and merged branches. `--force` also removes worktrees with uncommitted work and unmerged branches. What a run that is still going uses is listed separately and never removed.
 
 ## `megaswarm mcp`
 
