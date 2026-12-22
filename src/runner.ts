@@ -206,11 +206,12 @@ export class AnthropicRunner implements AgentRunner {
           : {};
     const user = (content: string): MessageParam => ({ role: 'user', content });
     let messages: MessageParam[] = [user(req.prompt)];
-    // A request with a raised max_tokens needs its own limit: the SDK refuses to guess one.
-    const options = (maxTokens: number) =>
-      maxTokens > this.maxTokens
-        ? { signal: req.signal, timeout: Math.max(600_000, (3_600_000 * maxTokens) / 128_000) }
-        : { signal: req.signal };
+    // By the SDK's estimate a request above 21,333 tokens can take more than ten minutes. It then refuses to
+    // send it without streaming, unless the request has a timeout of its own.
+    const options = (maxTokens: number) => {
+      const timeout = Math.ceil((3_600_000 * maxTokens) / 128_000);
+      return timeout > 600_000 ? { signal: req.signal, timeout } : { signal: req.signal };
+    };
     const failureOf = (message: BetaMessage) => {
       const d = message.stop_details;
       switch (message.stop_reason) {
