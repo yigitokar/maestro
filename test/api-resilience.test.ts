@@ -32,6 +32,7 @@ type Provider = (typeof PROVIDERS)[number];
 
 interface Options {
   maxTurns?: number;
+  maxTokens?: number;
   retryDelayMs?: number;
   maxRetryMs?: number;
 }
@@ -211,6 +212,12 @@ describe.each(PROVIDERS)('%s agent', (provider) => {
       raw: 'one two',
     });
     expect(seen).toHaveLength(2);
+  });
+
+  it('sends its requests also with a limit that the SDK takes only from a stream', async () => {
+    const { run, seen } = agent(provider, () => ({ text: 'ok' }), { maxTokens: 64_001 });
+    expect(await run()).toMatchObject({ status: 'ok', result: 'ok' });
+    expect(seen.map((s) => s.maxTokens)).toEqual([64_001]);
   });
 
   it('is told when nothing of a cut-off reply is usable, and that reply is not sent back', async () => {
