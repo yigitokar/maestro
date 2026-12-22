@@ -13,7 +13,7 @@ import type { Entry } from './types.js';
 export interface CodeState {
   /** The commit that is checked out; null before the first one. */
   head: string | null;
-  /** The files under the run's cwd that differ from it: the git blob id of each, null when it is deleted. */
+  /** The files under the run's cwd that differ from it, with the id of what is on disk (see `diskId`). */
   files: Record<string, string | null>;
   /** In place of `files` when there are more than MAX_FILES: a digest of all of them. */
   digest?: string;
@@ -24,6 +24,8 @@ const MAX_FILES = 2_000;
 /** Larger files, and all files after this much in total, are told apart by size and time. */
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+/** In a larger file, other line endings are a change like any other. Many of them take seconds and much memory. */
+const MAX_TEXT_BYTES = 1024 * 1024;
 const BATCH = 64;
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const NOT_CODE = new Set(['.git', 'node_modules', STATE_DIR, LEGACY_STATE_DIR]);
@@ -43,6 +45,50 @@ function blobId(content: string | Buffer, head: string | null): string {
   const data = Buffer.from(content);
   const hash = createHash(head?.length === 64 ? 'sha256' : 'sha1');
   return hash.update(`blob ${data.length}\0`).update(data).digest('hex');
+}
+
+/**
+ * What is on disk at `abs`: the blob id of its bytes as they are, or its size and time where `byContent` says
+ * no; null when there is nothing. A commit can hold other bytes for the same file (line endings, LFS), but to
+ * ask git for its id runs the filters of the user, which can take seconds per file.
+ */
+async function diskId(
+  abs: string,
+  head: string | null,
+  byContent: (bytes: number) => boolean,
+  submodule = 'S...',
+): Promise<string | null> {
+  try {
+    const st = await fs.lstat(abs);
+    if (st.isDirectory()) {
+      const commit = submodule.startsWith('S') ? await git(abs, ['rev-parse', 'HEAD']) : undefined;
+      return `${commit?.trim() ?? 'directory'}${/[MU]/.test(submodule) ? '+' : ''}`;
+    }
+    if (st.isSymbolicLink()) return blobId(await fs.readlink(abs), head);
+    return byContent(st.size) ? blobId(await fs.readFile(abs), head) : `${st.size}-${st.mtimeMs}`;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? null : 'unreadable';
+  }
+}
+
+/** Whether the file has the content of `id` but for its line endings: git can write those anew (core.autocrlf). */
+async function sameLines(abs: string, id: string, head: string | null): Promise<boolean> {
+  try {
+    if ((await fs.stat(abs)).size > MAX_TEXT_BYTES) return false;
+    const lf = (await fs.readFile(abs, 'latin1')).replaceAll('\r\n', '\n');
+    return [lf, lf.replaceAll('\n', '\r\n')].some((as) => blobId(Buffer.from(as, 'latin1'), head) === id);
+  } catch {
+    return false;
+  }
+}
+
+/** Not all at once: there can be thousands, and each takes an open file. */
+async function inBatches<T, R>(items: readonly T[], fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += BATCH)
+    out.push(...(await Promise.all(items.slice(i, i + BATCH).map(fn))));
+  return out;
 }
 
 /**
@@ -80,34 +126,22 @@ export async function readCodeState(cwd: string, stateDir: string): Promise<Code
     if (!isOwn(rel, cwd, stateDir)) changed.push({ rel, submodule: file[1] ?? file[2] ?? 'N...' });
   }
 
-  const byContent = changed.length <= MAX_FILES;
+  const few = changed.length <= MAX_FILES;
   let total = 0;
-  const idOf = async ({ rel, submodule }: (typeof changed)[number]): Promise<string | null> => {
-    const abs = path.join(cwd, rel);
-    try {
-      const st = await fs.lstat(abs);
-      if (st.isDirectory()) {
-        const commit = submodule.startsWith('S') ? await git(abs, ['rev-parse', 'HEAD']) : undefined;
-        return `${commit?.trim() ?? 'directory'}${/[MU]/.test(submodule) ? '+' : ''}`;
-      }
-      if (st.isSymbolicLink()) return blobId(await fs.readlink(abs), head);
-      if (byContent && st.size <= MAX_FILE_BYTES && total + st.size <= MAX_TOTAL_BYTES) {
-        total += st.size;
-        return blobId(await fs.readFile(abs), head);
-      }
-      return `${st.size}-${st.mtimeMs}`;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unreadable';
-    }
+  const byContent = (bytes: number) => {
+    if (!few || bytes > MAX_FILE_BYTES || total + bytes > MAX_TOTAL_BYTES) return false;
+    total += bytes;
+    return true;
   };
-  const files: Array<[string, string | null]> = [];
-  for (let i = 0; i < changed.length; i += BATCH) {
-    const batch = changed.slice(i, i + BATCH);
-    const ids = await Promise.all(batch.map(idOf));
-    for (const [n, { rel }] of batch.entries()) files.push([rel, ids[n]!]);
-  }
+  const files = await inBatches(
+    changed,
+    async ({ rel, submodule }): Promise<[string, string | null]> => [
+      rel,
+      await diskId(path.join(cwd, rel), head, byContent, submodule),
+    ],
+  );
   files.sort(([a], [b]) => (a < b ? -1 : 1));
-  if (byContent) return { head, files: Object.fromEntries(files) };
+  if (few) return { head, files: Object.fromEntries(files) };
   return { head, files: {}, digest: createHash('sha256').update(JSON.stringify(files)).digest('hex') };
 }
 
@@ -135,6 +169,14 @@ async function changedFiles(
   // A file without an id has the content that both commits have.
   const before = new Map(Object.entries(from.files));
   const after = new Map(Object.entries(to.files));
+  // One that differed then and does not now was committed, reverted or stashed. The file itself tells which.
+  await inBatches(
+    [...before].filter(([rel]) => !after.has(rel)),
+    async ([rel, id]) => {
+      const byContent = (bytes: number) => !id?.includes('-') && bytes <= MAX_FILE_BYTES;
+      after.set(rel, await diskId(path.join(cwd, rel), from.head, byContent));
+    },
+  );
   if (from.head !== to.head) {
     const range = [from.head ?? EMPTY_TREE, to.head ?? EMPTY_TREE];
     const diff = await git(cwd, ['diff-tree', '-r', '-z', '--no-renames', '--relative', ...range, '--', '.']);
@@ -150,10 +192,17 @@ async function changedFiles(
       if (!after.has(rel)) after.set(rel, now!);
     }
   }
-  return [...new Set([...before.keys(), ...after.keys()])]
+  const differ = [...new Set([...before.keys(), ...after.keys()])]
     .filter((rel) => before.get(rel) !== after.get(rel) && !isOwn(rel, cwd, stateDir))
-    .sort()
-    .map((rel) => ({ rel, id: after.get(rel) }));
+    .sort();
+  // Only where one of the two ids is from disk. What two commits have is compared as git has it.
+  const same = await inBatches(differ, async (rel) => {
+    const [old, now] = [before.get(rel), after.get(rel)];
+    const read = Object.hasOwn(from.files, rel) || Object.hasOwn(to.files, rel);
+    if (!read || !old || !now || old.includes('-') || now.includes('-')) return false;
+    return sameLines(path.join(cwd, rel), old, from.head);
+  });
+  return differ.filter((_, i) => !same[i]).map((rel) => ({ rel, id: after.get(rel) }));
 }
 
 /** Saved answers whose agent saw other code than there is now. */
@@ -183,13 +232,13 @@ export async function findStaleAnswers(opts: {
   const counts = new Map<string, number>();
   for (const { code } of latest.values()) if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
   counts.delete(codeStateId(now));
-  const script = blobId(opts.script, now.head);
+  const script = [opts.script, opts.script.replaceAll('\r\n', '\n')].map((text) => blobId(text, now.head));
   const stale: StaleAnswers = { count: 0, states: new Set(), files: [] };
   const files = new Set<string>();
   for (const [id, count] of counts) {
     const from = saved?.[id];
     const changed = from && (await changedFiles(cwd, stateDir, from, now));
-    const code = changed?.filter((file) => file.id !== script);
+    const code = changed?.filter((file) => !script.includes(file.id!));
     if (code?.length === 0) continue;
     for (const { rel } of code ?? []) files.add(rel);
     stale.count += count;

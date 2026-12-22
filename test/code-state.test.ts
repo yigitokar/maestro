@@ -112,6 +112,71 @@ describe('what counts as a change of the code', () => {
     expect(changed).toEqual(['a.txt', 'new dir/ü "q".txt', 'src/b.txt']);
   });
 
+  it.concurrent('not the line endings that a commit changes', async () => {
+    const { git, write, commit, changesOf } = await newRepo();
+    // This one is in the repository with CRLF, and then git leaves it alone.
+    await write('old.txt', 'one\r\n');
+    await commit();
+    await git('config', 'core.autocrlf', 'true');
+    await git('config', 'core.safecrlf', 'false');
+    for (const file of ['a.txt', 'old.txt', 'new.txt']) await write(file, 'draft\r\nof two lines\r\n');
+    expect(await changesOf(() => commit())).toBe(false);
+    expect(await changesOf(() => write('a.txt', 'other\r\n'))).toEqual(['a.txt']);
+    // The script that runs now is no change either.
+    const script = 'export const meta = {};\r\n';
+    expect(await changesOf(() => write('w.js', script), { script })).toBe(false);
+  });
+
+  it.concurrent('not the line endings that git writes when it brings a file back', async () => {
+    const { repo, git, write, commit, changesOf } = await newRepo();
+    await git('config', 'core.autocrlf', 'true');
+    await git('config', 'core.safecrlf', 'false');
+    const stash = async () => {
+      await git('stash', '-q');
+      await git('stash', 'pop', '-q');
+    };
+    const leave = async () => {
+      await commit();
+      await git('checkout', '-q', '--detach', 'HEAD~1');
+      await git('checkout', '-q', '-');
+    };
+    for (const bringBack of [stash, leave]) {
+      await write('a.txt', `${bringBack.name}\nof two lines\n`);
+      expect(await changesOf(bringBack)).toBe(false);
+      const now = await fs.readFile(path.join(repo, 'a.txt'), 'utf8');
+      expect(now).toBe(`${bringBack.name}\r\nof two lines\r\n`);
+    }
+    // The commit has other line endings than the file, and is taken back.
+    expect(await changesOf(() => git('reset', '-q', 'HEAD~1'))).toBe(false);
+    expect(await changesOf(() => write('a.txt', 'leave\r\nof one line\r\n'))).toEqual(['a.txt']);
+    // A large file is not read again to find that out.
+    await write('a.txt', 'one of many lines\n'.repeat(60_000));
+    expect(await changesOf(stash)).toEqual(['a.txt']);
+  });
+
+  it.concurrent('does not run the filters of the user, and what they store is no change', async () => {
+    const { repo, git, write, commit, changesOf, stateDir } = await newRepo();
+    await write('.gitattributes', '*.nb filter=strip\n');
+    await write('big.nb', 'cells\n');
+    await commit();
+    await git('config', 'filter.strip.clean', 'echo ran >> .git/filtered; echo pointer');
+    await write('big.nb', 'cells\nand their output\n');
+    await readCodeState(repo, stateDir);
+    await expect(fs.access(path.join(repo, '.git/filtered'))).rejects.toThrow('ENOENT');
+    expect(await changesOf(() => commit())).toBe(false);
+    expect(await git('show', 'HEAD:big.nb')).toBe('pointer');
+  });
+
+  it.concurrent('a draft that was put away, but not one that git ignores since', async () => {
+    const { repo, git, write, changesOf } = await newRepo();
+    await write('a.txt', 'draft\n');
+    await write('notes.txt', 'n\n');
+    expect(await changesOf(() => write('.gitignore', 'notes.txt\n'))).toEqual(['.gitignore']);
+    expect(await changesOf(() => git('stash', '-q'))).toEqual(['a.txt']);
+    expect(await changesOf(() => git('stash', 'pop', '-q'))).toEqual(['a.txt']);
+    expect(await changesOf(() => fs.rm(path.join(repo, 'notes.txt')))).toBe(false);
+  });
+
   it.concurrent('another edit of a file that was already changed, but not the way back', async () => {
     const { write, changesOf } = await newRepo();
     await write('a.txt', 'draft\n');
