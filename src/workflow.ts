@@ -23,7 +23,7 @@ import { EVENT_LOG_PROMPT_CHARS, readEventLines } from './event-log.js';
 import { Isolation, type WorktreeLease } from './isolation.js';
 import { hashCall, Journal, makeKey, readEntries } from './journal.js';
 import { BOARD_INSTRUCTIONS, checkBoard } from './message-board.js';
-import { openObjects } from './output-schema.js';
+import { openObjects, unlistedRequirements } from './output-schema.js';
 import { prepareReplaySeed, type ReplaySeed, type ReplaySpec, writeReplaySeed } from './replay.js';
 import { RunContext } from './run-context.js';
 import { errorText, locateRunError, runErrorText, scriptPosition } from './run-error.js';
@@ -304,6 +304,11 @@ export function run(opts: RunOptions): RunHandle {
       if (value === undefined || Object.hasOwn(AGENT_OPTIONS, name)) continue;
       const known = Object.keys(AGENT_OPTIONS).join(', ');
       warnOnce(`agent(): the option "${name}" does not exist and has no effect (known: ${known})`, group);
+    }
+    const missing = unlistedRequirements(o.schema).join(', ');
+    if (missing) {
+      const why = 'agents only return properties that the schema lists, so this is not asked for';
+      warnOnce(`schema: ${why}: ${missing}`, group);
     }
     // `{}` satisfies a map, so nothing else shows that an agent could not fill it in.
     const open = openObjects(o.schema).join(', ');
