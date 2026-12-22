@@ -345,6 +345,14 @@ export class Isolation {
     return written;
   }
 
+  /**
+   * Name the branches of saved answers to `gc` before the run gets to them. Until then only the lock of the
+   * run would hold them, and `gc` finds that lock only under the state directory of the main checkout.
+   */
+  async reserve(rows: readonly Entry[]): Promise<void> {
+    for (const { writer } of rows) if (writer) await this.use({ run: runOfBranch(writer.branchName) });
+  }
+
   /** The run is over: `gc` may collect what it left. */
   async release(): Promise<void> {
     for (const written of this.inUse.values()) {
@@ -399,7 +407,6 @@ export class Isolation {
       return false;
     }
     this.claimBranch(key, branch);
-    void this.use({ run: runOfBranch(branch) });
     return true;
   }
 
@@ -744,8 +751,8 @@ export async function gc(opts: GcOptions): Promise<GcResult> {
     : path.join(stateDir, 'worktrees');
 
   /**
-   * Whether a run that is still going uses this. The lock of the run is asked too: a resumed run has not
-   * named its branches before it reaches them, and older versions name nothing.
+   * Whether a run that is still going uses this. The lock of the run is asked too: older versions name
+   * nothing.
    */
   const held = async (what: { worktree: string } | { branch: string }): Promise<boolean> => {
     const uses = (use: InUse | undefined) =>

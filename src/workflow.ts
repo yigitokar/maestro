@@ -781,6 +781,7 @@ export function run(opts: RunOptions): RunHandle {
     try {
       if (before) {
         const rows = journal.entries();
+        await getIsolation().reserve(rows);
         stale = await findStaleAnswers({
           cwd,
           stateDir,
