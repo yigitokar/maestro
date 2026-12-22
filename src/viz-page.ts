@@ -140,6 +140,7 @@ h2 { font-size: 13px; font-weight: 600; margin: 0; color: var(--muted); letter-s
 }
 .pill.done { color: var(--ok); }
 .pill.failed { color: var(--danger); }
+.pill.degraded { color: var(--null); }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 .desc { margin: 6px 0 0; color: var(--muted); max-width: 80ch; }
 .desc:empty { display: none; }
@@ -149,6 +150,7 @@ h2 { font-size: 13px; font-weight: 600; margin: 0; color: var(--muted); letter-s
   background: var(--panel); color: var(--muted);
 }
 .banner.error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
+.banner.warn { color: var(--ink); border-color: color-mix(in srgb, var(--null) 55%, var(--line)); overflow-wrap: anywhere; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 16px; }
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
 .stat .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
@@ -354,7 +356,7 @@ const SCRIPT = `
    */
   function cutOff(a) {
     if (!a || a.end) return;
-    a.end = { t: a.last, ok: false, error: 'Interrupted: this attempt stopped without writing its end record.' };
+    a.end = { t: a.last, ok: false, interrupted: true, error: 'This attempt stopped without writing its end record.' };
     for (var k = 0; k < a.order.length; k++) {
       var open = a.agents[a.order[k]];
       if (open.end === null || open.end === undefined) { open.end = a.last; open.status = 'skipped'; open.noRow = true; }
@@ -556,6 +558,18 @@ const SCRIPT = `
     return box;
   }
 
+  /** The recorded error of the first agent of an attempt that has no answer; '' when none has one. */
+  function lostReason(a) {
+    for (var i = 0; i < a.order.length; i++) {
+      var g = a.agents[a.order[i]];
+      if (g.status !== 'null' && g.status !== 'skipped') continue;
+      var rows = state.entries.filter(function (row) { return row.key === g.key && row.status === g.status; });
+      var row = rows[g.nth] || rows[rows.length - 1];
+      if (row && row.error) return row.error;
+    }
+    return '';
+  }
+
   function renderHeader(attempts, a) {
     var start = a && a.start;
     $('name').textContent = start ? start.name : BOOT.runId;
@@ -569,15 +583,35 @@ const SCRIPT = `
     }
     $('meta').textContent = metaBits.join(' · ');
 
+    var counts = { queued: 0, running: 0, ok: 0, null: 0, skipped: 0, cached: 0 };
+    var inTok = 0, outTok = 0, cacheRead = 0;
+    if (a) {
+      for (var i = 0; i < a.order.length; i++) {
+        var g = a.agents[a.order[i]];
+        var s = agentState(g);
+        counts[s]++;
+        if (s !== 'cached' && g.usage) {
+          inTok += totalIn(g.usage); outTok += g.usage.output_tokens || 0;
+          cacheRead += g.usage.cache_read_input_tokens || 0;
+        }
+      }
+    }
+
     var pill = $('status');
     var banner = $('banner');
     banner.hidden = true; banner.className = 'banner'; banner.textContent = '';
     if (!a) {
       pill.className = 'pill'; pill.textContent = LIVE ? 'waiting for events' : 'no events';
     } else if (a.end) {
-      pill.className = 'pill ' + (a.end.ok ? 'done' : 'failed');
-      pill.textContent = a.end.ok ? '✓ done' : '✗ failed';
-      if (!a.end.ok && a.end.error) {
+      var slots = a.logs.filter(function (l) { return l.dropped; });
+      var lost = a.end.ok ? fmtLost(a.order.length, counts.ok + counts.cached, counts.null + counts.skipped, slots.length) : '';
+      pill.className = 'pill ' + (lost ? 'degraded' : a.end.ok ? 'done' : 'failed');
+      pill.textContent = lost ? 'done, degraded' : a.end.ok ? '✓ done' : a.end.interrupted ? '✗ interrupted' : '✗ failed';
+      if (lost) {
+        var why = lostReason(a) || (slots.length ? slots[0].dropped.error : '');
+        banner.hidden = false; banner.className = 'banner warn';
+        banner.textContent = lost + (why ? ' First reason: ' + why : '');
+      } else if (!a.end.ok && a.end.error) {
         banner.hidden = false; banner.className = 'banner error'; banner.textContent = a.end.error;
       }
     } else {
@@ -596,17 +630,6 @@ const SCRIPT = `
     var stats = $('stats');
     stats.textContent = '';
     if (a) {
-      var counts = { queued: 0, running: 0, ok: 0, null: 0, skipped: 0, cached: 0 };
-      var inTok = 0, outTok = 0, cacheRead = 0;
-      for (var i = 0; i < a.order.length; i++) {
-        var g = a.agents[a.order[i]];
-        var s = agentState(g);
-        counts[s]++;
-        if (s !== 'cached' && g.usage) {
-          inTok += totalIn(g.usage); outTok += g.usage.output_tokens || 0;
-          cacheRead += g.usage.cache_read_input_tokens || 0;
-        }
-      }
       var parts = [];
       if (counts.running) parts.push(counts.running + ' running');
       if (counts.queued) parts.push(counts.queued + ' queued');

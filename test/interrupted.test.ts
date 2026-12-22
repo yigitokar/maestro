@@ -106,7 +106,7 @@ describe('a run whose process was killed', () => {
     const snapshot = await readSnapshot(runDir, 'killed');
     expect(snapshot.interrupted).toBe(true);
     const widget = widgetModel(snapshot);
-    expect(widget).toMatchObject({ status: 'failed', counts: { ok: 2, skipped: 1, running: 0 } });
+    expect(widget).toMatchObject({ status: 'interrupted', counts: { ok: 2, skipped: 1, running: 0 } });
 
     const resumed = run({
       cwd,

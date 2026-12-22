@@ -17,6 +17,7 @@ import type { DroppedSlot, Entry, EntryStatus, LiveAgentStatus, TraceToolCall, U
 import { DEFAULT_MODEL } from './types.js';
 import { addUsage, cacheReadRatio, totalInput } from './usage.js';
 import { readEventLines } from './viz.js';
+import { fmtLost } from './viz-format.js';
 import { type PersistedOutcome, readOutcome } from './workflow.js';
 
 export interface InspectOptions {
@@ -225,21 +226,8 @@ function groupFailures(lost: Array<{ reason: string; where: string }>): RunFailu
 
 /** A result with holes looks like a result without findings, so say in words that something is missing. */
 function degradedWarning(stats: InspectReport['stats'], failures: RunFailure[]): string {
-  const lostAgents = stats.null + stats.skipped;
-  const slots =
-    stats.droppedSlots > 0
-      ? `${stats.droppedSlots} parallel()/pipeline() ${stats.droppedSlots === 1 ? 'slot was' : 'slots were'} dropped`
-      : undefined;
-  const reason = failures[0] ? ` Most common reason: ${failures[0].reason}` : '';
-  if (stats.totalAgents === 0) return `No agent ran: ${slots}.${reason}`;
-  if (stats.ok === 0) return `No agent succeeded (0 of ${stats.totalAgents}).${reason}`;
-  const parts = [
-    ...(lostAgents > 0
-      ? [`${lostAgents} of ${stats.totalAgents} agents ${lostAgents === 1 ? 'has' : 'have'} no result`]
-      : []),
-    ...(slots ? [slots] : []),
-  ];
-  return `The result may be incomplete: ${parts.join(' and ')}.${reason}`;
+  const missing = fmtLost(stats.totalAgents, stats.ok, stats.null + stats.skipped, stats.droppedSlots);
+  return failures[0] ? `${missing} Most common reason: ${failures[0].reason}` : missing;
 }
 
 /** A review that is resumed after the bugs were fixed still reports them. */

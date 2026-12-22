@@ -338,7 +338,7 @@ describe('export', () => {
 
   // Run the viewer as shipped. The initial snapshot and the following poll deliberately
   // split the last agent_end from run_end, including a board with no posts.
-  function liveBoard(initial: object[]) {
+  function livePage(initial: object[], more: object = {}) {
     type Item = { className: string; textContent: string; title: string; children: Item[] };
     const elements: Item[] = [];
     function element() {
@@ -371,23 +371,66 @@ describe('export', () => {
       if (!nodes.has(id)) nodes.set(id, element());
       return nodes.get(id)!;
     };
-    const snapshot = { lines: initial, offset: 100, entries: [], now: 500 };
+    const snapshot = { lines: initial, offset: 100, entries: [], now: 500, ...more };
     const boot = { mode: 'live' as const, runId: 'board', snapshot };
     const script = vizPage(boot).split('<script>')[2]!.split('</script>')[0]!;
     vm.runInNewContext(script, {
       window: { __MEGASWARM__: boot, innerWidth: 900, addEventListener() {} },
-      document: { getElementById, createElement: element, addEventListener() {} },
+      document: {
+        getElementById,
+        createElement: element,
+        createTextNode: (textContent: string) => ({ ...element(), textContent }),
+        addEventListener() {},
+      },
       fetch: async () => ({
         ok: true,
         json: () => ({ lines: [{ type: 'run_end', t: 501, ok: true }], entries: [], offset: 120 }),
       }),
       setTimeout() {},
     });
-    return (name: string) => elements.findLast((e) => e.className === name);
+    return {
+      last: (name: string) => elements.findLast((e) => e.className === name),
+      text: (id: string) => getElementById(id).textContent,
+    };
   }
 
+  it('does not show a run that lost agents as simply done, and calls a killed one interrupted', () => {
+    const agents = (...status: string[]) => [
+      { type: 'run_start', t: 0, name: 'w', runner: 'CodexRunner', model: 'm', phases: [], concurrency: 2 },
+      ...status.flatMap((s, id) => [
+        { type: 'agent_start', id, key: `k${id}`, t: 1 },
+        ...(s ? [{ type: 'agent_end', id, key: `k${id}`, status: s, usage: {}, t: 2 }] : []),
+      ]),
+    ];
+    const end = { type: 'run_end', t: 9, ok: true };
+    const shown = (lines: object[], more?: object) => {
+      const { text } = livePage(lines, more);
+      return [text('status'), text('banner')];
+    };
+    expect(shown([...agents('ok', 'ok'), end])).toEqual(['✓ done', '']);
+    const entries = [{ index: 1, key: 'k1', status: 'null', error: '529 overloaded' }];
+    expect(shown([...agents('ok', 'null'), end], { entries })).toEqual([
+      'done, degraded',
+      'The result may be incomplete: 1 of 2 agents has no result. First reason: 529 overloaded',
+    ]);
+    const log = { type: 'log', t: 3, message: 'm', dropped: { where: 'parallel', index: 0, error: 'boom' } };
+    expect(shown([...agents('ok'), log, end])).toEqual([
+      'done, degraded',
+      'The result may be incomplete: 1 parallel()/pipeline() slot was dropped. First reason: boom',
+    ]);
+    // A run that failed has an error of its own; one without an end lost its process.
+    expect(shown([...agents('null'), { ...end, ok: false, error: 'x is not a function' }])).toEqual([
+      '✗ failed',
+      'x is not a function',
+    ]);
+    expect(shown(agents('ok', ''), { interrupted: true })).toEqual([
+      '✗ interrupted',
+      'This attempt stopped without writing its end record.',
+    ]);
+  });
+
   it('replaces the live empty-board message when run_end arrives by itself', async () => {
-    const last = liveBoard([
+    const { last } = livePage([
       { type: 'agent_start', id: 0, board: 'api', key: 'k', t: 10 },
       { type: 'agent_end', id: 0, board: 'api', key: 'k', status: 'ok', t: 400 },
     ]);
@@ -397,7 +440,7 @@ describe('export', () => {
   });
 
   it('recovers board membership and post markers from agent_end without a start event', () => {
-    const last = liveBoard([
+    const { last } = livePage([
       { type: 'board_post', board: 'api', post: { id: 1, agentId: 0, text: 'hello' }, t: 50 },
       { type: 'agent_end', board: 'api', id: 0, label: 'client', key: 'k', status: 'ok', t: 400 },
     ]);

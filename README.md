@@ -403,7 +403,7 @@ The timeline shows how agents worked together.
 - **Colors:** running, done, null, skipped and reused from cache.
 - **Detail:** clicking a bar shows the prompt, result, error, tool calls and tokens.
 
-The header shows agent counts, duration, tokens, cache ratio and budget. For a resumed run you can switch between attempts.
+The header shows agent counts, duration, tokens, cache ratio and budget. It says so when a finished run lost agents, and why. For a resumed run you can switch between attempts.
 
 The page reads the files once a second. So it also follows live a run that goes on in another process: this can be the MCP server of a Claude Code session or a `megaswarm run` in another terminal. The server binds to `127.0.0.1` only and stops with Ctrl-C.
 

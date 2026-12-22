@@ -91,6 +91,31 @@ describe('widgetModel', () => {
     expect(byLabel.d!.slice(2, 6)).toEqual([500, null, null, 'queued']);
   });
 
+  it('says what a run that lost agents is missing, and calls a killed one interrupted', () => {
+    const lines: EventLogLine[] = [
+      start(0),
+      { t: 0, type: 'agent_start', id: 0, key: 'k0' },
+      { t: 5, type: 'agent_end', id: 0, key: 'k0', status: 'null', cached: false, usage: usage(1, 1) },
+      { t: 0, type: 'agent_start', id: 1, key: 'k1' },
+    ];
+    const killed = widgetModel({ ...snap(lines), interrupted: true });
+    expect(killed).toMatchObject({ status: 'interrupted', warning: '' });
+    expect(vizWidget(killed)).toContain('mzw-interrupted">interrupted<');
+
+    lines.push(
+      { t: 6, type: 'agent_end', id: 1, key: 'k1', status: 'ok', cached: true, usage: usage(1, 1) },
+      { t: 7, type: 'run_end', ok: true },
+    );
+    const lost = widgetModel(snap(lines), { 'k0|null': { result: '', error: '<529> overloaded' } });
+    expect(lost).toMatchObject({
+      status: 'done',
+      warning: 'The result may be incomplete: 1 of 2 agents has no result. First reason: <529> overloaded',
+    });
+    const html = vizWidget(lost);
+    expect(html).toContain('mzw-degraded">done, degraded<');
+    expect(html.split('<script>')[0]).not.toContain('<529>');
+  });
+
   it('caps drawn agents and says how many were left out; cuts long previews', () => {
     const lines: EventLogLine[] = [start(0)];
     for (let i = 0; i < WIDGET_MAX_AGENTS + 7; i++) {
