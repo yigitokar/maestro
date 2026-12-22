@@ -75,7 +75,7 @@ export const MAX_KEPT_OUTCOMES = 200;
 /** How often a waiting WorkflowResult call reports progress, well under any idle-call timeout. */
 export const WAIT_PROGRESS_INTERVAL_MS = 30_000;
 
-export interface McpServerOptions extends Omit<WorkflowToolContext, 'onComplete' | 'onRunStart'> {
+export interface McpServerOptions extends Omit<WorkflowToolContext, 'onStart' | 'onComplete' | 'onRunStart'> {
   /** Progress interval of a waiting WorkflowResult call; default WAIT_PROGRESS_INTERVAL_MS. */
   progressIntervalMs?: number;
   /** The CLI enables the viewer. Embedded servers opt in explicitly. */
@@ -129,6 +129,15 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
     ...ctx,
     budget,
     onRunStart: viz && ((run) => startRunViz(run, viz, (url) => vizUrls.set(run.runId, url))),
+    onStart: (runId, runDir) => {
+      // A resume reuses its runId: what is known of the earlier attempt goes.
+      outcomes.set(runId, 'running');
+      vizUrls.delete(runId);
+      runDirs.set(runId, runDir);
+      // The client can leave while the call is still reading files.
+      if (server.transport === undefined) stopWorkflowRun(runId, 'MCP client disconnected');
+    },
+    onComplete: (runId, outcome) => settle(runId, outcome),
   };
   const server = new Server(
     { name: 'megaswarm', version: MEGASWARM_VERSION },
@@ -417,27 +426,12 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
   server.setRequestHandler(CallToolRequestSchema, async (req, extra): Promise<CallResult> => {
     const { name, arguments: input } = req.params;
     if (name === WORKFLOW_TOOL_NAME) {
-      // A resume reuses its runId, so this server may still hold the outcome of the earlier attempt.
-      const resumed = (input as { resumeFromRunId?: unknown } | undefined)?.resumeFromRunId;
-      const earlier = typeof resumed === 'string' ? outcomes.get(resumed) : undefined;
-      const res = await handleWorkflowToolCall(input ?? {}, { ...runCtx, onComplete: settle });
-      if ('is_error' in res) return text(res.content, true);
-      // The run can settle before this line (settle already stored its outcome): only an absent entry
-      // or the earlier attempt's outcome becomes 'running'.
-      const now = outcomes.get(res.runId);
-      if (now === undefined || now === earlier) {
-        outcomes.set(res.runId, 'running');
-        vizUrls.delete(res.runId);
-      }
-      runDirs.set(res.runId, path.dirname(res.scriptPath));
-      return started(res);
+      const res = await handleWorkflowToolCall(input ?? {}, runCtx);
+      return 'is_error' in res ? text(res.content, true) : started(res);
     }
     if (name === WORKFLOW_REPLAY_TOOL_NAME) {
-      const res = await handleWorkflowReplayCall(input ?? {}, { ...runCtx, onComplete: settle });
-      if ('is_error' in res) return text(res.content, true);
-      if (outcomes.get(res.runId) === undefined) outcomes.set(res.runId, 'running');
-      runDirs.set(res.runId, path.dirname(res.scriptPath));
-      return started(res);
+      const res = await handleWorkflowReplayCall(input ?? {}, runCtx);
+      return 'is_error' in res ? text(res.content, true) : started(res);
     }
     if (
       name === WORKFLOW_RESULT_TOOL_NAME ||
@@ -449,7 +443,14 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
       if (typeof runId !== 'string' || !runId) return text('runId is required', true);
       const outcome = outcomes.get(runId);
       if (outcome === undefined) {
-        if (name === WORKFLOW_RESULT_TOOL_NAME && SAFE_ID.test(runId)) {
+        if (name !== WORKFLOW_RESULT_TOOL_NAME) {
+          return text(
+            `run ${runId} is not running in this server. Only the process that started a run can stop it or ` +
+              'reach its agents; WorkflowResult and WorkflowInspect can read its files.',
+            true,
+          );
+        }
+        if (SAFE_ID.test(runId)) {
           const inputCwd = (input as { cwd?: unknown } | undefined)?.cwd;
           const serverCwd = path.resolve(ctx.cwd ?? process.cwd());
           const targetCwd =

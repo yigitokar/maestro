@@ -2,6 +2,7 @@
 // Workflow + WorkflowResult (polled, or held open with wait: true and its progress), the WorkflowStop /
 // WorkflowSkip controls, one budget pool per server.
 
+import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -613,6 +614,70 @@ return { before, after: budget.spent(), total: budget.total };`;
       status: 'failed',
       error: expect.stringContaining('stopped'),
     });
+  });
+
+  describe('a resume that takes a while to start', () => {
+    // In a git repository it compares the code first, so other things happen between the call and the run.
+    const script = `export const meta = { name: 'm', description: 'd' };
+await agent('quick');
+return await agent('slow', { label: 'slow' });`;
+    const handler: FakeHandler = (req) => (req.prompt === 'slow' ? { delayMs: 60_000 } : {});
+    const isSlow = (r: any) => r.status === 'running' && r.liveAgents[0]?.label === 'slow';
+
+    it('can be watched and stopped, although the stopped attempt settled meanwhile', async () => {
+      const { client, dir } = await connect({ handler });
+      execFileSync('git', ['init', '-q'], { cwd: dir });
+      const runId = await startWorkflow(client, script);
+      await poll(client, runId, isSlow);
+      const stop = () => client.callTool({ name: WORKFLOW_STOP_TOOL_NAME, arguments: { runId } });
+      const resume = () => client.callTool({ name: 'Workflow', arguments: { resumeFromRunId: runId } });
+      let [, resumed] = await Promise.all([stop(), resume()]);
+      const deadline = Date.now() + 20_000;
+      while (/still running/.test(textOf(resumed)) && Date.now() < deadline) resumed = await resume();
+      expect(JSON.parse(textOf(resumed))).toMatchObject({ runId, status: 'started' });
+      await poll(client, runId, isSlow);
+      const again = await stop();
+      expect(again.isError, textOf(again)).toBeFalsy();
+      expect(await poll(client, runId)).toMatchObject({ status: 'failed' });
+    });
+
+    it('stops at once when the client left before it began', async () => {
+      const runner = new FakeRunner(handler);
+      let onCheck = () => {};
+      // Read by the call before it registers the run.
+      Object.defineProperty(runner, 'dryRun', {
+        get: () => {
+          onCheck();
+          return true;
+        },
+      });
+      const { client, server } = await connect({ runner });
+      const runId = await startWorkflow(client, script);
+      await poll(client, runId, isSlow);
+      await client.callTool({ name: WORKFLOW_STOP_TOOL_NAME, arguments: { runId } });
+      expect(await poll(client, runId)).toMatchObject({ error: expect.stringContaining('stopped by user') });
+      onCheck = () => void server.close();
+      // The answer reaches nobody, so ask the handler itself.
+      const handle = (server as any)._requestHandlers.get('tools/call');
+      const params = { name: 'Workflow', arguments: { resumeFromRunId: runId } };
+      const calls = runner.liveCalls;
+      const resumed = await handle({ method: 'tools/call', params }, {});
+      expect(JSON.parse(textOf(resumed))).toMatchObject({ status: 'started' });
+      const deadline = Date.now() + 20_000;
+      while (liveWorkflowAgents(runId) !== null && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(liveWorkflowAgents(runId)).toBeNull();
+      expect(runner.liveCalls).toBe(calls);
+    });
+  });
+
+  it('says where a run of another process can be stopped, instead of denying that it exists', async () => {
+    const { client } = await connect();
+    for (const name of [WORKFLOW_STOP_TOOL_NAME, WORKFLOW_SKIP_TOOL_NAME, WORKFLOW_MESSAGE_TOOL_NAME]) {
+      const res = await client.callTool({ name, arguments: { runId: 'r1', agentId: 0, message: 'm' } });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toMatch(/^run r1 is not running in this server\. Only the process that started/);
+    }
   });
 
   it('invalid input comes back as an MCP tool error, not a protocol error', async () => {
