@@ -711,8 +711,10 @@ describe('systemPrompt and schema helpers', () => {
   });
 
   it('validateValue does not take inherited Object.prototype names for properties', () => {
-    const strict = { type: 'object', properties: {}, required: ['constructor'], additionalProperties: false };
-    expect(validateValue(strict, {}).join()).toContain('required');
+    const listed = { type: 'object', properties: { constructor: {} }, required: ['constructor'] };
+    expect(validateValue(listed, {})).toEqual(['$.constructor: required']);
+    // An agent can only return what is listed, so it is not asked for the rest.
+    expect(validateValue({ ...listed, properties: { a: {} } }, {})).toEqual([]);
     const closed = { type: 'object', properties: { a: { type: 'string' } }, additionalProperties: false };
     expect(validateValue(closed, { a: 'x', toString: 1 }).join()).toContain('additional property');
   });

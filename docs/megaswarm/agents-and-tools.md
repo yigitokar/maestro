@@ -12,7 +12,7 @@ icon: "wrench"
 |---|---|
 | `label` | The agent's name in the progress view, in `megaswarm show` and in branch names. |
 | `phase` | The phase this agent belongs to. Use it in parallel code instead of `phase()`. |
-| `schema` | A JSON Schema. The agent's answer is returned as an object validated against it. |
+| `schema` | A JSON Schema. The agent's answer is returned as an object validated against it, including ranges, lengths and local `$ref`s. |
 | `model` | The model for this agent: an ID, or [a short name](/megaswarm/runners#claude) such as `haiku`. Default: the run's model. |
 | `pdfs` | Base64-encoded PDF documents for a Gemini node, in order. See [PDF documents](/megaswarm/runners#pdf-documents). |
 | `effort` | `'low'`, `'medium'`, `'high'`, `'xhigh'` or `'max'`. |
@@ -24,7 +24,7 @@ icon: "wrench"
 
 ### Schemas
 
-A schema's root must be an object, and every name in `required` must be in `properties`. An invalid schema makes `agent()` throw.
+A schema's root must be an object, and every name in `required` must be in `properties`. An invalid schema makes `agent()` throw. A definition in `$defs` may still require a name that it does not list: that is logged, and the agent is not asked for it.
 
 The answer is checked against the schema you wrote. If the model's answer does not fit after a second attempt, the agent returns `null`.
 
