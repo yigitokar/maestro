@@ -294,6 +294,23 @@ describe('AnthropicRunner: tool loop', () => {
     expect(JSON.stringify(bodies[1].messages)).not.toContain('tool_use');
   });
 
+  it('a reply cut off after a tool call ends before that call: later thinking is tied to it', async () => {
+    const thinking = (signature: string) => ({ type: 'thinking' as const, thinking: '', signature });
+    const { client, bodies } = scripted([
+      reply(
+        [thinking('a'), text('plan '), toolUse('t1', 'glob', { pattern: '*' }), thinking('b')],
+        'max_tokens',
+      ),
+      reply([text('fin')], 'end_turn'),
+    ]);
+    const res = await runnerFor(client).run(makeReq().req);
+    expect(res).toMatchObject({ status: 'ok', result: 'plan fin' });
+    const kept = bodies[1].messages[1];
+    expect(kept.role).toBe('assistant');
+    expect(kept.content.map((b: any) => b.signature ?? b.text)).toEqual(['a', 'plan ']);
+    expect(bodies[1].messages[2].role).toBe('user');
+  });
+
   it('400 → null immediately, error text logged, no retry', async () => {
     const { client, bodies } = scripted([
       apiError(400, 'invalid_request_error', 'bad schema somewhere'),

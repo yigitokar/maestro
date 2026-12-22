@@ -1,15 +1,24 @@
 ---
 name: megaswarm-workflow-authoring
-description: Guide to writing a script for the Megaswarm Workflow tool (the meta block, the host API, what returns null and what throws, determinism, pipeline or parallel, patterns, resume). Read it before you give the Workflow tool a script.
+description: Guide to writing a script for the Megaswarm Workflow tool (size and price, the meta block, the host API, what returns null and what throws, determinism, pipeline or parallel, patterns, resume). Read it before you give the Workflow tool a script.
 ---
 
 # Writing a Megaswarm workflow script
 
 The control flow is in code and the reasoning is in the agents. You write the script; a plain JavaScript runtime executes it. Every `agent()` starts with a clean context. By default, agents exchange data through the script. Use a shared message board only for agents that should collaborate.
 
-Give the script to the Workflow tool inline, in the `script` field (`scriptPath` or a saved `name` also work). The tool returns a `runId` at once; the result comes when the run ends.
+Give the script to the Workflow tool inline, in the `script` field (`scriptPath` or a saved `name` also work). The tool returns a `runId` at once. Call `WorkflowResult({ runId, wait: true })` to get the result.
 
 The run works in the MCP server's directory (the folder the session was opened in). If the work is on another repository, pass that directory as `cwd`. Prefer a worktree of that repository over a main checkout that someone is using. The agents work there, writers branch from that git repository, and `.megaswarm/` is written there. When you resume, pass the same `cwd`.
+
+## Before you write the script
+
+- **Is a workflow what the user asked for?** If not, say in a sentence what it would do and roughly what it would cost, and ask.
+- **Scout first.** Find the work list yourself (the changed files, the call sites, the size of the diff) and pass it in `args`. Agents do not see your conversation, and several of them looking for their own work find overlapping or different lists.
+- **Fit the size to the request.** For "check this branch", two to four finders and one verifier per finder are enough. A thorough audit can have more finders and several skeptics per finding. Set `maxAgents` a little above the number of agents you expect.
+- **Know the price.** Measured on Claude Sonnet, with diffs of 2 to 4,565 lines: one reviewing agent cost $0.07 to $0.69, three finders $0.06 to $1.38, and three finders with three skeptics per finding $0.36 to $7.66. Opus, the default, costs twice as much per token. Such a panel grows with the number of findings, so it is most of the bill. Codex agents use the limits of the Codex plan instead.
+- **Split large work.** Run one workflow per phase and read each result before you write the next script.
+- **Rehearse a script that has several stages:** `megaswarm run script.js --args '{...}' --dry-run --no-viz` (`npx -y megaswarm` when it is not installed). Every agent answers with a value made from its schema, for free. This finds typos and wrong schemas. It cannot show whether a prompt is good, does not reach a branch that needs a certain answer, and cannot rehearse writers. Start the live run as a new one.
 
 ## The meta block
 
@@ -24,7 +33,7 @@ export const meta = {
 }
 ```
 
-When `meta.phases` is present, `phase(title)` and `opts.phase` accept only the titles listed there; any other title throws. Unknown `meta` fields (for example the typo `maxAgent`) produce a warning log at the start of the run; the valid fields are `name`, `description`, `phases`, `maxAgents` and `whenToUse`. Do not put a cap in a prompt ("stay under 10 agents"); put it in code with `maxAgents`.
+When `meta.phases` is present, `phase(title)` and `opts.phase` accept only the titles listed there; any other title throws. Unknown `meta` fields (for example the typo `maxAgent`) produce a warning log at the start of the run; the valid fields are `name`, `description`, `phases`, `maxAgents` and `whenToUse`. A phase may also have `detail` and `model`, which only inform the reader. Do not put a cap in a prompt ("stay under 10 agents"); put it in code with `maxAgents`.
 
 ## Host API
 
@@ -33,7 +42,7 @@ The script body is async: `await` and a top-level `return` are allowed. The retu
 | API | Behavior |
 |---|---|
 | `agent(prompt, opts?)` | Runs an agent. With a `schema` it returns the validated object, otherwise the final text. A terminal API error, a skip by the user, or the budget running out while it runs → **null**. An invalid schema (root is not `object`, `required ⊄ properties`), not enough budget at entry, the agent cap reached, or a write tool requested without isolation → **throw**. |
-| `parallel(thunks)` | Waits for all of them (a barrier). The slot of a thunk that fails with an agent or runtime error becomes **null**; programmer and configuration errors (`ReferenceError`, `Math.random()`, `unknown_tool`, `unknown_phase`, a write tool without isolation and so on) **throw** directly. |
+| `parallel(thunks)` | Takes functions, `() => agent(...)`, and waits for all of them (a barrier). The slot of a thunk that fails with an agent or runtime error becomes **null**; programmer and configuration errors (`ReferenceError`, `Math.random()`, `unknown_tool`, `unknown_phase`, a write tool without isolation, a slot that is not a function and so on) **throw** directly. |
 | `pipeline(items, ...stages)` | Each item goes through the stages on its own, with no barrier between stages. A stage receives `(prev, item, index)`; in the first stage `prev === item`. A stage that fails with a runtime error makes the item null and skips its remaining stages; programmer and configuration errors **throw** directly. A stage that **returns** null has returned a normal value, which goes to the next stage. |
 | `phase(title)` | Puts the agents that follow in this progress box. In parallel code use `opts.phase`. |
 | `log(msg)` | A narrator line above the progress tree. |
@@ -41,13 +50,15 @@ The script body is async: `await` and a top-level `return` are allowed. The retu
 | `budget` | `{ total, spent(), remaining() }`. Without a total, `total` is null and `remaining()` is Infinity. The pool is shared and the limit is hard. |
 | `workflow(nameOrRef, args?)` | Runs another workflow as a sub-step, with the same semaphore, counter and budget. One level only: `workflow()` inside the child throws. |
 
-`opts`: `label` (display name), `phase`, `schema`, `model`, `effort` (`low` … `max`), `isolation: 'worktree'`, `tools` (the allowed tools), `pdfs` (base64-encoded PDF documents, Gemini models only). When the server runs with `--runner auto`, `opts.model` routes each agent to a provider (`claude-*` → Anthropic, `gemini-*` / `gemma-*` / `google/*` → Gemini, `gpt-*` / `o3` → Codex). The default tools are read-only: `read_file`, `grep`, `glob`, `bash` (ls, cat, git log/diff/status/show, rg, find). Write tools (`write_file`, `edit_file`, `shell`, `git_commit`) are given only with `isolation: 'worktree'`. An isolated agent hands over a branch only if it has a write tool, also with the Codex runner, which uses its own shell. Custom tools defined outside the script (`.megaswarm/tools/*.js`, for example `arxiv_search`) are selected by name too; the end of the Workflow tool's description lists the ones that exist. `tools` replaces the default set, it does not extend it: next to a custom tool, list the read tools the agent needs as well.
+`opts`: `label` (display name), `phase`, `schema`, `model` (an ID, or `fable`, `opus`, `sonnet` or `haiku` for the current Claude model of that family), `effort` (`low`, `medium`, `high`, `xhigh` or `max`), `isolation: 'worktree'`, `tools` (the allowed tools), `pdfs` (base64-encoded PDF documents, Gemini models only). Any other option is ignored with a warning in the log. When the server runs with `--runner auto`, `opts.model` routes each agent to a provider (`claude-*` and the short names → Anthropic, `gemini-*` / `gemma-*` / `google/*` → Gemini, `gpt-*` / `o3` → Codex). The default tools are read-only: `read_file`, `grep`, `glob`, `bash` (ls, cat, git log/diff/status/show, rg, find). Write tools (`write_file`, `edit_file`, `shell`, `git_commit`) are given only with `isolation: 'worktree'`. An isolated agent hands over a branch only if it has a write tool, also with the Codex runner, which uses its own shell. Custom tools defined outside the script (`.megaswarm/tools/*.js`, for example `arxiv_search`) are selected by name too; the end of the Workflow tool's description lists the ones that exist. `tools` replaces the default set, it does not extend it: next to a custom tool, list the read tools the agent needs as well.
 
 With `--runner gateway`, every agent uses Vercel AI Gateway. Set `opts.model` to an exact `provider/model` ID, or inherit the server's `--model`; the direct Claude default is not a Gateway ID. The server needs `AI_GATEWAY_API_KEY` in its environment. Keep credentials out of workflow scripts and `args`. Choose models that support tool calling; structured output and effort support depend on the model.
 
 With `--runner openai`, every agent calls OpenAI directly with the server's `OPENAI_API_KEY`. Set `opts.model` to an OpenAI model ID (for example `gpt-6.2-astra`), or inherit the server's `--model`.
 
-The rule: an error at agent level falls to null silently, an error at script level ends the run. Apply `.filter(Boolean)` to results and say with `log()` how many items were dropped.
+The rule: an error at agent level gives null and the script goes on, an error at script level ends the run. Apply `.filter(Boolean)` to results and say with `log()` how many items were dropped. The result of the run also lists every lost agent with its reason under `failures`, with a `warning`: read these before you rely on the result.
+
+In a `schema`, leave a property out of `required` when the agent may not know it; otherwise it has to make one up. List every property: agents cannot add keys, so a map (`additionalProperties`) comes back as `{}`. Ask for an array of `{ key, value }` objects instead.
 
 An agent's final text is raw data for the caller. The agent knows what is wanted only from its prompt, so the prompt must be enough by itself.
 
@@ -87,42 +98,67 @@ The transform in the middle needs no barrier; move it into a pipeline stage. If 
 
 ## Patterns
 
-- **Adversarial verification.** Ask independent skeptics to refute each finding. Keep it only when a majority of the assigned skeptics explicitly return `refuted: false`. Failed and skipped votes never count toward that majority. Tell each skeptic "if you are not sure, refuted=true".
-- **Perspective diversity**: instead of calling the same skeptic N times, give each a different lens (reproducibility, intent and edge cases, the existing tests).
+- **Adversarial verification.** Give the findings of each finder to one other agent that tries to refute them and returns a verdict per finding. Start with this. Tell it "if you are not sure, refuted=true".
+- **Tell a verifier what the claim is about.** Give it the diff and the failure scenario, and have it read the diff first. Skeptics that got only the claim judged code that the diff did not touch: 34 of their 36 votes wrongly refuted it.
+- **A missing verdict is not a verdict.** When a verifier fails, is skipped or leaves a finding out, return that finding as `unverified` and count it in a `log()` line. Do not drop it and do not count it as confirmed.
+- **Skeptic panel**, when the user asks for depth or a wrong finding would be expensive: three independent skeptics per finding. Keep it when a majority of the assigned skeptics explicitly return `refuted: false`.
+- **Perspective diversity**: in a panel, do not call the same skeptic N times. Give each a different lens (reproducibility, intent and edge cases, the existing tests).
 - **Judge panel**: produce designs from N angles (MVP-first, risk-first, user-first), score them with a parallel jury, synthesize from the winner.
 - **Loop-until-dry**: for discovery of unknown size, loop until two rounds in a row bring nothing new. Dedup against `seen`, not against `confirmed`; otherwise a finding the jury rejected comes back every round.
 - **Multi-modal sweep**: give the same question to parallel agents with different search routes (file name, content, symbol, git log).
 - **Completeness critic**: a last agent asks "what is missing?"; what it finds is the work of the next round.
 - **No silent caps**: say every limit (top-N, sampling, a round cap) with `log()`.
-- **Fan-out writers → coordinator merge**: N isolated writer agents (`isolation: 'worktree'`, write tools) work in parallel. Each commits to the branch the runtime opened, `wf/<runId>/<label>`, and returns `{ summary, filesTouched }`; the runtime adds `branchName`. An agent that does not commit, or that changes branch, returns null. Do not bring diff text into the script. One isolated coordinator cherry-picks the branches and resolves conflicts; merging is not the script's job. Give writers unique `label`s.
+- **Loop within a budget**: `while (budget.total && budget.remaining() > 50_000) { ... }`. Without a total, `remaining()` is Infinity, so such a loop needs the first condition.
+- **Fan-out writers → coordinator merge**: N isolated writer agents (`isolation: 'worktree'`, write tools) work in parallel. Each commits to the branch the runtime opened, `wf/<runId>/<label>`, and returns `{ summary, filesTouched }`; the runtime adds `branchName`. An agent that does not commit, or that changes branch, returns null. Do not bring diff text into the script. One isolated coordinator cherry-picks the branches and resolves conflicts; merging is not the script's job. Give writers unique `label`s. Writers start from the last commit: they do not see uncommitted changes, so commit those first.
 
 ## Example: find → verify → synthesize
 
-```js
-export const meta = { name: 'review-changes', description: 'Three dimensions, three skeptics per finding',
-  phases: [{ title: 'Find' }, { title: 'Verify' }, { title: 'Synthesize' }] }
+Three finders, one verifier for each, one agent for severities and fixes: seven agents at most.
 
-const DIMENSIONS = ['correctness', 'security', 'data-loss']
-const perDim = await pipeline(DIMENSIONS,
-  d => agent(`Diff: ${args.diffRef}. Look only for ${d} problems.`, { label: `find:${d}`, phase: 'Find', schema: FINDINGS }),
+```js
+export const meta = { name: 'review-changes', description: 'Three finders, one verifier for each',
+  phases: [{ title: 'Find' }, { title: 'Verify' }, { title: 'Synthesize' }], maxAgents: 10 }
+
+const list = (name, properties, required) => ({ type: 'object', required: [name], properties: {
+  [name]: { type: 'array', items: { type: 'object', properties, required } } } })
+const text = { type: 'string' }, number = { type: 'integer' }
+const FINDINGS = list('findings', { file: text, line: number, claim: text, failure: text }, ['file', 'claim', 'failure'])
+const VERDICTS = list('verdicts', { index: number, refuted: { type: 'boolean' }, reason: text }, ['index', 'refuted', 'reason'])
+const NOTES = list('notes', { index: number, severity: { type: 'string', enum: ['high', 'medium', 'low'] }, fix: text },
+  ['index', 'severity', 'fix'])
+
+const DIFF = `The change is "git diff ${args.diffRef}". Read it first, then the code around it.`
+const numbered = findings => findings.map((f, i) =>
+  `${i}. ${f.file}${f.line ? `:${f.line}` : ''}: ${f.claim} Scenario: ${f.failure}`).join('\n')
+
+const perDimension = await pipeline(['correctness', 'security', 'data loss'],
+  d => agent(`${DIFF} Look only for ${d} problems that it introduces.`, { label: `find:${d}`, phase: 'Find', schema: FINDINGS }),
   async (found, d) => {
-    if (!found) { log(`${d}: finder returned null`); return [] }
-    return parallel(found.findings.map(f => async () => {
-      const votes = await parallel([0, 1, 2].map(i => () =>
-        agent(`Try to REFUTE this claim: ${f.claim} (${f.file}:${f.line}). If you are not sure, refuted=true. Perspective ${i}.`,
-          { label: `verify:${f.file}:${f.line}#${i}`, phase: 'Verify', schema: VERDICT, effort: 'high' })))
-      const approvals = votes.filter(v => v?.refuted === false).length
-      return approvals >= 2 ? { ...f, dimension: d } : null
-    }))
+    if (!found) { log(`${d}: the finder returned null`); return [] }
+    if (!found.findings.length) return []
+    const checked = await agent(
+      `${DIFF} Try to REFUTE each of these claims about it. If you are not sure, refuted=true. ` +
+      `Return one verdict per number.\n${numbered(found.findings)}`,
+      { label: `verify:${d}`, phase: 'Verify', schema: VERDICTS, effort: 'high' })
+    return found.findings.map((f, i) => {
+      const verdict = checked?.verdicts.find(v => v.index === i)
+      return { ...f, dimension: d, verdict: !verdict ? 'unverified' : verdict.refuted ? 'refuted' : 'confirmed' }
+    })
   })
-const confirmed = perDim.filter(Boolean).flat().filter(Boolean)
-log(`${confirmed.length} findings passed the vote`)
-if (!confirmed.length) return { findings: [] }
-return agent(`Order by severity and suggest a one-sentence fix for each:\n${JSON.stringify(confirmed)}`,
-  { phase: 'Synthesize', schema: FINDINGS })
+
+const all = perDimension.filter(Boolean).flat()
+const confirmed = all.filter(f => f.verdict === 'confirmed')
+const unverified = all.filter(f => f.verdict === 'unverified')
+log(`${all.length} findings: ${confirmed.length} confirmed, ${unverified.length} not verified`)
+if (!confirmed.length) return { findings: [], unverified }
+
+const summary = await agent(`Give each finding a severity and a one-sentence fix, one note per number.\n${numbered(confirmed)}`,
+  { phase: 'Synthesize', schema: NOTES })
+// Joined in code: the last agent can add to the findings but not lose one.
+return { findings: confirmed.map((f, i) => ({ ...f, note: summary?.notes.find(n => n.index === i) })), unverified }
 ```
 
-`Verify` does not wait for `Find` to finish; the only barrier is the synthesis.
+`Verify` does not wait for `Find` to finish; the only barrier is the synthesis. The panel version of this review, with three skeptics per finding, is [`examples/workflows/review-changes.js`](https://github.com/yigitokar/maestro/blob/main/examples/workflows/review-changes.js).
 
 ## Example: loop-until-dry
 
@@ -131,7 +167,7 @@ export const meta = { name: 'find-edge-cases', description: 'Search until nothin
   phases: [{ title: 'Find' }, { title: 'Verify' }] }
 
 const LENSES = ['boundary values', 'concurrency', 'error paths']
-const seen = new Set(), confirmed = []
+const seen = new Set(), confirmed = [], unverified = []
 let dry = 0, round = 0
 while (dry < 2 && round < 6) {
   round++
@@ -142,16 +178,16 @@ while (dry < 2 && round < 6) {
   if (!fresh.length) { dry++; continue }
   dry = 0
   fresh.forEach(b => seen.add(b.key))
-  const judged = await parallel(fresh.map(b => () =>
-    agent(`Is "${b.desc}" a real bug? Show evidence.`, { phase: 'Verify', schema: VERDICT })
-      .then(v => v && v.real ? b : null)))
-  confirmed.push(...judged.filter(Boolean))
+  const verdicts = await parallel(fresh.map(b => () =>
+    agent(`Is "${b.desc}" a real bug? Show evidence.`, { phase: 'Verify', schema: VERDICT })))
+  confirmed.push(...fresh.filter((b, i) => verdicts[i]?.real))
+  unverified.push(...fresh.filter((b, i) => !verdicts[i]))   // no answer is not a "no"
 }
 if (round >= 6) log('round cap reached')
-return { confirmed, rounds: round }
+return { confirmed, unverified, rounds: round }
 ```
 
-The full versions, with the `FINDINGS`, `VERDICT` and `BUGS` schemas, are in the repository: https://github.com/yigitokar/maestro/tree/main/examples/workflows
+The full version, with the `BUGS` and `VERDICT` schemas, and an example with writers are in the repository: https://github.com/yigitokar/maestro/tree/main/examples/workflows
 
 ## Resume and the journal
 

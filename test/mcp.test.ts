@@ -79,13 +79,15 @@ async function resultOf(client: Client, runId: string): Promise<any> {
 }
 
 /** Polls WorkflowResult until the run settles (or `until` holds on a running result). */
+/** Bounded by time and not by tries: on a busy machine the start of a run alone can take seconds. */
 async function poll(
   client: Client,
   runId: string,
   until: (r: any) => boolean = (r) => r.status !== 'running',
 ) {
+  const deadline = Date.now() + 20_000;
   let last = await resultOf(client, runId);
-  for (let i = 0; i < 200 && !until(last); i++) {
+  while (!until(last) && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 10));
     last = await resultOf(client, runId);
   }
@@ -553,7 +555,8 @@ return { before, after: budget.spent(), total: budget.total };`;
     expect(liveWorkflowAgents(runId)).toHaveLength(1);
     await server.close();
     // The run settles (stopped) long before its 5 s agent would have finished; its journal stays.
-    for (let i = 0; i < 100 && liveWorkflowAgents(runId) !== null; i++)
+    const deadline = Date.now() + 4_000;
+    while (liveWorkflowAgents(runId) !== null && Date.now() < deadline)
       await new Promise((r) => setTimeout(r, 10));
     expect(liveWorkflowAgents(runId)).toBeNull();
   });
@@ -576,14 +579,11 @@ return { before, after: budget.spent(), total: budget.total };`;
       textOf(await client.callTool({ name: WORKFLOW_RESULT_TOOL_NAME, arguments: { runId } })),
     );
     expect(['running', 'done']).toContain(first.status);
-    let last = first;
-    for (let i = 0; i < 100 && last.status === 'running'; i++) {
-      await new Promise((r) => setTimeout(r, 20));
-      last = JSON.parse(
-        textOf(await client.callTool({ name: WORKFLOW_RESULT_TOOL_NAME, arguments: { runId } })),
-      );
-    }
-    expect(last).toMatchObject({ runId, status: 'done', result: expect.stringContaining('x 1') });
+    expect(await poll(client, runId)).toMatchObject({
+      runId,
+      status: 'done',
+      result: expect.stringContaining('x 1'),
+    });
   });
 
   it('a resumed run is running again: WorkflowResult does not answer with the earlier outcome', async () => {

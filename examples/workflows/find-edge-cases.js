@@ -6,6 +6,7 @@ export const meta = {
 
 // Loop until dry: discovery of unknown size.
 // args: { target: string }  e.g. { "target": "src/journal.ts" }
+// Returns { confirmed, rounds, unverified? }. unverified: what a failed agent left without a verdict.
 
 const BUGS = { type: 'object', properties: { bugs: { type: 'array', items: {
   type: 'object', properties: { key: { type: 'string' }, desc: { type: 'string' } }, required: ['key', 'desc'] } } },
@@ -13,7 +14,7 @@ const BUGS = { type: 'object', properties: { bugs: { type: 'array', items: {
 const VERDICT = { type: 'object', properties: { real: { type: 'boolean' } }, required: ['real'] }
 
 const LENSES = ['empty input and boundary values', 'concurrency and ordering', 'error paths and partial success']
-const seen = new Set(), confirmed = []
+const seen = new Set(), confirmed = [], unverified = []
 let dry = 0, round = 0
 
 while (dry < 2 && round < 6) {
@@ -29,11 +30,12 @@ while (dry < 2 && round < 6) {
   dry = 0
   fresh.forEach(b => seen.add(b.key))          // add to seen, not to confirmed
 
-  const judged = await parallel(fresh.map(b => () =>
-    agent(`Is "${b.desc}" a real bug? Read the code and show evidence.`, { phase: 'Verify', schema: VERDICT })
-      .then(v => v && v.real ? b : null)))
-  confirmed.push(...judged.filter(Boolean))
+  const verdicts = await parallel(fresh.map(b => () =>
+    agent(`Is "${b.desc}" a real bug? Read the code and show evidence.`, { phase: 'Verify', schema: VERDICT })))
+  confirmed.push(...fresh.filter((b, i) => verdicts[i]?.real))
+  unverified.push(...fresh.filter((b, i) => !verdicts[i]))   // no answer is not a "no"
   log(`round ${round}: ${fresh.length} new, ${confirmed.length} confirmed`)
 }
 if (round >= 6) log('round cap reached, the search may not be complete')
-return { confirmed, rounds: round }
+if (unverified.length) log(`${unverified.length} got no verdict`)
+return { confirmed, rounds: round, ...(unverified.length ? { unverified } : {}) }

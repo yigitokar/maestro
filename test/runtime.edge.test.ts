@@ -87,7 +87,7 @@ describe('parallel: holes, non-functions and swallowed throws (null/throw table)
     expect(hooks.agent).not.toHaveBeenCalled();
   });
 
-  it('sync throw, async throw, rejection, non-functions and a thrown non-Error all become null', async () => {
+  it('sync throw, async throw, rejection, empty slots and a thrown non-Error all become null', async () => {
     const parallel = makeParallel();
     const r = await parallel([
       () => {
@@ -97,7 +97,7 @@ describe('parallel: holes, non-functions and swallowed throws (null/throw table)
         throw new Error('async');
       },
       () => Promise.reject(new Error('rejected')),
-      42 as any,
+      false as any,
       undefined as any,
       () => {
         throw undefined;

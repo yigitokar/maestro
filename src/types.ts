@@ -247,7 +247,8 @@ export interface BudgetView {
 export interface WorkflowMeta {
   name: string;
   description: string;
-  phases?: Array<{ title: string; detail?: string }>;
+  /** `model` is for the reader only: agents take their model from their own options. */
+  phases?: Array<{ title: string; detail?: string; model?: string }>;
   maxAgents?: number;
   whenToUse?: string;
 }

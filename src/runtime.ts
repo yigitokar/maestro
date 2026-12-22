@@ -31,6 +31,8 @@ export interface HostHooks {
    * can log how many items dropped (spec Seviye 1 "kaç öğe düştüğünü log() ile söyler", Seviye 4 "No silent caps").
    */
   onSwallowed?(where: 'parallel' | 'pipeline', index: number, error: unknown): void;
+  /** Called with what works but is not what the script's author meant. It can repeat; say it once. */
+  onWarning?(message: string): void;
 }
 
 type CheckItems = (count: number, where: 'parallel' | 'pipeline') => void;
@@ -174,9 +176,20 @@ export const KNOWN_META_KEYS: ReadonlySet<string> = new Set([
   'whenToUse',
 ]);
 
+/** `model` only tells a reader what the phase runs on; the agents take their model from their own options. */
+const KNOWN_PHASE_KEYS: ReadonlySet<string> = new Set(['title', 'detail', 'model']);
+
 /** Keys in a parsed `meta` block that Megaswarm does not recognize (catches typos such as `maxAgent`). */
 export function unknownMetaKeys(meta: WorkflowMeta | Record<string, unknown>): string[] {
-  return Object.keys(meta).filter((k) => !KNOWN_META_KEYS.has(k));
+  const phases = Array.isArray(meta.phases) ? meta.phases : [];
+  return [
+    ...Object.keys(meta).filter((k) => !KNOWN_META_KEYS.has(k)),
+    ...phases.flatMap((phase, i) =>
+      Object.keys(phase)
+        .filter((k) => !KNOWN_PHASE_KEYS.has(k))
+        .map((k) => `phases[${i}].${k}`),
+    ),
+  ];
 }
 
 // Known fields are validated; extra keys are pure literals too and pass through unchanged.
@@ -194,13 +207,11 @@ function validateMeta(v: unknown): WorkflowMeta {
     m.phases.forEach((p: unknown, i: number) => {
       const ph = p as Record<string, unknown>;
       if (typeof p !== 'object' || p === null || Array.isArray(p) || typeof ph.title !== 'string') {
-        metaInvalid(`meta.phases[${i}] must be { title: string, detail?: string }`);
+        metaInvalid(`meta.phases[${i}] must be { title: string, detail?: string, model?: string }`);
       }
-      for (const k of Object.keys(ph)) {
-        if (k !== 'title' && k !== 'detail') metaInvalid(`meta.phases[${i}]: unknown key "${k}"`);
-      }
-      if (ph.detail !== undefined && typeof ph.detail !== 'string') {
-        metaInvalid(`meta.phases[${i}].detail must be a string`);
+      for (const k of ['detail', 'model']) {
+        if (ph[k] !== undefined && typeof ph[k] !== 'string')
+          metaInvalid(`meta.phases[${i}].${k} must be a string`);
       }
     });
   }
@@ -226,7 +237,16 @@ export const FATAL_SCRIPT_CODES: ReadonlySet<string> = new Set([
   'journal_unwritable',
   'meta_invalid',
   'tool_invalid',
+  'invalid_call',
 ]);
+
+/**
+ * A call to the host API that cannot work as it is written, whatever the agents do. Its code is fatal, so
+ * parallel() and pipeline() do not turn it into a null that looks like a failed agent.
+ */
+export function invalidCall(message: string): TypeError {
+  return Object.assign(new TypeError(`invalid_call: ${message}`), { code: 'invalid_call' });
+}
 
 /** Realm-independent check: catches programmer/invariant errors without relying on host `instanceof`. */
 export function isFatalScriptError(err: unknown): boolean {
@@ -246,15 +266,45 @@ function defaultCheckItems(count: number, where: 'parallel' | 'pipeline'): void 
   }
 }
 
+function isPromise(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null && typeof value === 'object' && typeof (value as { then?: unknown }).then === 'function'
+  );
+}
+
 /**
- * parallel(thunks): turns per-slot runtime throws and non-function slots into null, while rethrowing
- * fatal script/environment invariant violations (`isFatalScriptError`).
+ * parallel(thunks): turns per-slot runtime throws and empty slots into null, while rethrowing fatal
+ * script/environment invariant violations (`isFatalScriptError`). A promise, as in `parallel([agent(p)])`,
+ * is awaited like the function that should be there: its agent runs already. Any other value rejects the
+ * call before a slot starts.
  */
-export function makeParallel(checkItems: CheckItems = defaultCheckItems, onSwallowed?: OnSwallowed) {
+export function makeParallel(
+  checkItems: CheckItems = defaultCheckItems,
+  onSwallowed?: OnSwallowed,
+  onWarning?: (message: string) => void,
+) {
   return async function parallel(thunks: Array<() => Promise<unknown>>): Promise<unknown[]> {
     if (!Array.isArray(thunks)) throw new TypeError('parallel() expects an array of functions');
     const count = thunks.length;
     checkItems(count, 'parallel');
+    let promises = false;
+    for (let i = 0; i < count; i++) {
+      const slot: unknown = thunks[i];
+      if (isPromise(slot)) promises = true;
+      // A slot without a value (`deep && (() => ...)`, a hole) is only empty.
+      else if (typeof slot !== 'function' && slot !== undefined && slot !== null && slot !== false) {
+        throw invalidCall(
+          `parallel() slot ${i} is ${Array.isArray(slot) ? 'an array' : `of type ${typeof slot}`}, not a ` +
+            'function. Wrap each call: parallel(items.map((item) => () => agent(...)))',
+        );
+      }
+    }
+    if (promises) {
+      onWarning?.(
+        'parallel() got promises instead of functions. Their results are used, but an agent() call that ' +
+          'throws then ends the run instead of giving null. Wrap each call: () => agent(...)',
+      );
+    }
     // Index loop, not map(): map skips holes, and a hole is a "not a function" slot that must be null.
     const slots: Promise<unknown>[] = [];
     for (let i = 0; i < count; i++) {
@@ -262,6 +312,7 @@ export function makeParallel(checkItems: CheckItems = defaultCheckItems, onSwall
       slots.push(
         (async () => {
           try {
+            if (isPromise(thunk)) return await thunk;
             if (typeof thunk !== 'function') throw new TypeError(`parallel() slot ${i} is not a function`);
             return await thunk();
           } catch (e) {
@@ -286,6 +337,13 @@ export function makePipeline(checkItems: CheckItems = defaultCheckItems, onSwall
     if (!Array.isArray(items)) throw new TypeError('pipeline() expects an array of items');
     const count = items.length;
     checkItems(count, 'pipeline');
+    for (const [s, stage] of stages.entries()) {
+      if (typeof stage === 'function') continue;
+      throw invalidCall(
+        `pipeline() stage ${s} is ${isPromise(stage) ? 'a promise' : `of type ${typeof stage}`}, not a ` +
+          'function. Write each stage as (prev, item, index) => agent(...)',
+      );
+    }
     // Index loop, not map(): every counted item (a hole included, as undefined) runs its own stage chain.
     const runs: Promise<unknown>[] = [];
     for (let index = 0; index < count; index++) {
@@ -294,10 +352,7 @@ export function makePipeline(checkItems: CheckItems = defaultCheckItems, onSwall
         (async () => {
           let prev: unknown = item;
           try {
-            for (const [s, stage] of stages.entries()) {
-              if (typeof stage !== 'function') throw new TypeError(`pipeline() stage ${s} is not a function`);
-              prev = await stage(prev, item, index);
-            }
+            for (const stage of stages) prev = await stage(prev, item, index);
           } catch (e) {
             if (isFatalScriptError(e)) throw e;
             reportSwallowed(onSwallowed, 'pipeline', index, e);
@@ -409,7 +464,7 @@ export async function runScript(
 
   const context = vm.createContext({
     agent,
-    parallel: makeParallel(checkItems, hooks.onSwallowed?.bind(hooks)),
+    parallel: makeParallel(checkItems, hooks.onSwallowed?.bind(hooks), hooks.onWarning?.bind(hooks)),
     pipeline: makePipeline(checkItems, hooks.onSwallowed?.bind(hooks)),
     phase,
     log,

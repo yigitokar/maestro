@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import type { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeAtomicJson } from './atomic-json.js';
 import { Budget, type BudgetLease } from './budget.js';
@@ -31,6 +31,7 @@ import { acquireRunWriter } from './run-writer.js';
 import { AnthropicRunner } from './runner.js';
 import {
   type HostHooks,
+  invalidCall,
   isFatalScriptError,
   KNOWN_META_KEYS,
   type ParsedScript,
@@ -251,8 +252,7 @@ export function run(opts: RunOptions): RunHandle {
   let stale: StaleAnswers | undefined;
   let staleReused = false;
   const model = opts.model ?? DEFAULT_MODEL;
-  const warnedBoards = new Set<string>();
-  const warnedSchemas = new Set<string>();
+  const warned = new Set<string>();
   /** The files whose stack frames say where in the workflow an error came from. */
   const scriptFiles = new Set<string>([path.join(runDir, 'script.js')]);
   const startedAt = Date.now();
@@ -266,16 +266,36 @@ export function run(opts: RunOptions): RunHandle {
       );
     }
   };
-  /** `{}` satisfies a map, so nothing else shows that an agent could not fill it in. */
-  function warnOpenObjects(schema: unknown, frame: Frame): void {
-    const places = openObjects(schema).join(', ');
-    if (!places || warnedSchemas.has(places)) return;
-    warnedSchemas.add(places);
-    emitLog(
-      `schema: agents only return properties that the schema lists, so no other key can come back in ` +
-        `${places}. Ask for an array of { key, value } objects there instead`,
-      frame.group,
-    );
+  /** Says it once per run: a script calls agent() in loops. */
+  const warnOnce = (message: string, group: string | undefined): void => {
+    if (warned.has(message)) return;
+    warned.add(message);
+    emitLog(message, group);
+  };
+
+  /** What agent() accepts but cannot do as it is written; without a word it would look done. */
+  function checkOpts(o: AgentOpts, given: AgentOpts | undefined, group: string | undefined): void {
+    if (o.isolation !== undefined && o.isolation !== 'worktree')
+      throw invalidCall(`agent(): opts.isolation must be 'worktree', got ${JSON.stringify(o.isolation)}`);
+    if (o.effort != null && !EFFORTS.includes(o.effort)) {
+      throw invalidCall(
+        `agent(): opts.effort must be one of ${EFFORTS.join(', ')}, got ${JSON.stringify(o.effort)}`,
+      );
+    }
+    for (const [name, value] of Object.entries(given ?? {})) {
+      if (value === undefined || Object.hasOwn(AGENT_OPTIONS, name)) continue;
+      const known = Object.keys(AGENT_OPTIONS).join(', ');
+      warnOnce(`agent(): the option "${name}" does not exist and has no effect (known: ${known})`, group);
+    }
+    // `{}` satisfies a map, so nothing else shows that an agent could not fill it in.
+    const open = openObjects(o.schema).join(', ');
+    if (open) {
+      warnOnce(
+        'schema: agents only return properties that the schema lists, so no other key can come back in ' +
+          `${open}. Ask for an array of { key, value } objects there instead`,
+        group,
+      );
+    }
   }
   // ---------------------------------------------------------------------------------------------------
   // agent(): data flow steps 1-7
@@ -287,22 +307,18 @@ export function run(opts: RunOptions): RunHandle {
     // Snapshot the opts: the agent behind key hash(p, o) runs with exactly that o, even if the script
     // mutates or reuses its opts object after the call (spec 3.1, no silent wrong cache).
     const o = snapshotOpts(agentOpts);
-    if (o.isolation !== undefined && o.isolation !== 'worktree') {
-      throw new TypeError(`agent(): opts.isolation must be 'worktree', got ${JSON.stringify(o.isolation)}`);
-    }
+    checkOpts(o, agentOpts, frame.group);
     const tools = buildTools(o.tools, o.isolation === 'worktree', customTools);
     const writer = tools.some((t) => t.write);
     if (o.board !== undefined) {
       checkBoard(o.board, tools);
-      if ((opts.resumeFromRunId || opts.replayFrom) && !warnedBoards.has(o.board)) {
-        warnedBoards.add(o.board);
-        emitLog(
+      if (opts.resumeFromRunId || opts.replayFrom) {
+        warnOnce(
           `Board ${o.board} starts empty. Its agents run again and count toward the budget.`,
           frame.group,
         );
       }
     }
-    warnOpenObjects(o.schema, frame);
     // Peer inputs depend on timing. A fresh key also keeps this attempt's blobs separate on resume.
     const hash = hashCall(prompt, o.board === undefined ? o : { ...o, board: `${o.board}/${ctx.attemptId}` });
     const n = ctx.occurrences.next(hash);
@@ -609,6 +625,7 @@ export function run(opts: RunOptions): RunHandle {
           dropped: { where, index, error },
         });
       },
+      onWarning: (message) => warnOnce(message, frame.group),
     };
   }
 
@@ -650,9 +667,9 @@ export function run(opts: RunOptions): RunHandle {
     try {
       return { source: await readFile(file, 'utf8'), file };
     } catch (e) {
-      const what =
-        typeof ref === 'string' ? `unknown workflow "${ref}" (looked for ${file})` : `cannot read ${file}`;
-      throw new Error(`workflow(): ${what}: ${errorText(e)}`);
+      const unknown = typeof ref === 'string' && (e as NodeJS.ErrnoException).code === 'ENOENT';
+      const why = unknown ? await unknownWorkflow(ref, workflowsDir) : `cannot read ${file}: ${errorText(e)}`;
+      throw new Error(`workflow(): ${why}`);
     }
   }
 
@@ -934,6 +951,27 @@ function generateRunId(): string {
 /** args are JSON (a tool-call parameter); undefined becomes null so a resume sees the same value. */
 function normalizeArgs(args: unknown): unknown {
   return args === undefined ? null : JSON.parse(JSON.stringify(args));
+}
+
+const EFFORTS: ReadonlyArray<NonNullable<AgentOpts['effort']>> = ['low', 'medium', 'high', 'xhigh', 'max'];
+const AGENT_OPTIONS: Readonly<Record<keyof AgentOpts, true>> = {
+  label: true,
+  phase: true,
+  schema: true,
+  model: true,
+  effort: true,
+  isolation: true,
+  tools: true,
+  pdfs: true,
+  board: true,
+};
+
+/** Why a saved workflow was not found, with the names that exist: the caller can only guess them otherwise. */
+export async function unknownWorkflow(name: string, dir: string): Promise<string> {
+  const files = await readdir(dir).catch(() => [] as string[]);
+  const names = files.filter((file) => file.endsWith('.js')).map((file) => file.slice(0, -3));
+  const saved = names.length > 0 ? `Saved there: ${names.sort().join(', ')}` : 'No workflow is saved there';
+  return `unknown workflow "${name}" (looked for ${name}.js in ${dir}). ${saved}`;
 }
 
 /** A host-realm deep copy of agent opts; same drop-undefined semantics as canonicalJSON. */

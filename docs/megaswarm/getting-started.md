@@ -47,7 +47,8 @@ const perAngle = await pipeline(
     if (!found) { log(`${angle}: the finder returned nothing`); return [] }
     return parallel(found.findings.map(f => async () => {
       const votes = await parallel([0, 1].map(i => () =>
-        agent(`Try to refute this claim: ${f.claim} (${f.file}). If you are not sure, set refuted=true. View ${i}.`,
+        agent(`Try to refute this claim about the change \`git diff ${args.diffRef}\`: ${f.claim} (${f.file}). ` +
+          `Read the diff first. If you are not sure, set refuted=true. View: ${['how to reproduce it', 'intent and edge cases'][i]}.`,
           { label: `verify:${f.file}#${i}`, phase: 'Verify', schema: VERDICT, effort: 'high' })))
       const approvals = votes.filter(v => v?.refuted === false).length
       return approvals === 2 ? { ...f, angle } : null

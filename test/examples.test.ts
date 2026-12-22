@@ -90,6 +90,56 @@ describe.each(['README.md', 'docs/megaswarm/getting-started.md'])('quick-review 
   });
 });
 
+describe('the review in the guide (skill/SKILL.md)', () => {
+  const guide = readFileSync(new URL('../skill/SKILL.md', import.meta.url), 'utf8');
+  const script = [...guide.matchAll(/```js\r?\n([\s\S]*?)\r?\n```/g)]
+    .map((match) => match[1]!)
+    .find((source) => source.includes("name: 'review-changes', description: 'Three finders"))!;
+  const found = (...claims: string[]) => ({
+    findings: claims.map((claim) => ({ file: 'a.ts', claim, failure: 'f' })),
+  });
+
+  it('gives each verifier the diff, keeps what was not verified apart, and loses nothing in the synthesis', async () => {
+    const runner = new FakeRunner(({ prompt }): FakeResponse => {
+      if (prompt.includes('Look only for correctness')) return { result: found('real', 'wrong', 'left out') };
+      if (prompt.includes('Look only for security')) return { result: found('no verifier') };
+      if (prompt.includes('Look only for data loss')) return { status: 'null' };
+      if (prompt.includes('Try to REFUTE')) {
+        if (prompt.includes('no verifier')) return { status: 'null' };
+        const verdict = (index: number, refuted: boolean) => ({ index, refuted, reason: 'r' });
+        return { result: { verdicts: [verdict(1, true), verdict(0, false)] } };
+      }
+      return { result: { notes: [{ index: 0, severity: 'high', fix: 'do it' }] } };
+    });
+    const { handle, logs } = start(await tmp(), { script, runner, args: { diffRef: 'main...HEAD' } });
+    const out = (await handle.promise) as Record<string, Array<Record<string, unknown>>>;
+    expect(out.findings).toEqual([
+      expect.objectContaining({
+        claim: 'real',
+        dimension: 'correctness',
+        note: expect.objectContaining({ fix: 'do it' }),
+      }),
+    ]);
+    expect(out.unverified!.map((f) => f.claim)).toEqual(['left out', 'no verifier']);
+    expect(logs).toContain('4 findings: 1 confirmed, 2 not verified');
+    expect(runner.liveCalls).toBe(6);
+    const verifiers = runner.calls.filter((c) => c.prompt.includes('Try to REFUTE'));
+    expect(verifiers.every((c) => c.prompt.includes('git diff main...HEAD'))).toBe(true);
+    expect(verifiers[0]!.prompt).toContain('0. a.ts: real Scenario: f\n1. a.ts: wrong');
+  });
+
+  it('runs from end to end in a dry run', async () => {
+    const { handle, logs } = start(await tmp(), {
+      script,
+      runner: new FakeRunner(),
+      args: { diffRef: 'main...HEAD' },
+    });
+    await handle.promise;
+    expect(logs.join('\n')).toMatch(/3 findings: \d confirmed/);
+    expect(logs.filter((line) => /schema|option|promise/.test(line))).toEqual([]);
+  });
+});
+
 describe('Example 1: review-changes', () => {
   const finding = (file: string, line: number, claim: string) => ({
     file,
@@ -136,7 +186,8 @@ describe('Example 1: review-changes', () => {
         const i = Number(/Perspective (\d)/.exec(p)![1]);
         return votes[claim]![i]!;
       }
-      if (p.includes('by severity')) return { result: { findings: [{ ...A, failure: 'fix it' }] } };
+      if (p.includes('one note per index'))
+        return { result: { notes: [{ index: 0, severity: 'high', fix: 'fix it' }] } };
       throw new Error(`unexpected prompt: ${p}`);
     });
     const { handle, logs } = start(dir, {
@@ -147,14 +198,18 @@ describe('Example 1: review-changes', () => {
     });
     const out = await handle.promise;
 
-    expect(out).toEqual({ findings: [{ ...A, failure: 'fix it' }] });
+    expect(out).toEqual({
+      findings: [{ ...A, dimension: 'correctness', severity: 'high', fix: 'fix it' }],
+      unverified: [{ ...B, dimension: 'correctness' }],
+    });
     expect(logs).toContain('security: finder returned null');
     expect(logs).toContain('1 findings passed the vote');
+    expect(logs).toContain('1 findings got too few votes to decide');
     // No Find→Verify barrier: correctness verifiers ran while data-loss was still finding.
     expect(verifySawSlowDone.length).toBe(9);
     expect(verifySawSlowDone[0]).toBe(false);
-    // Synthesis gets only the confirmed finding (A), with its dimension and votes.
-    const synth = runner.calls.filter((c) => c.prompt.includes('by severity'));
+    // Synthesis gets only the confirmed finding (A), with its dimension.
+    const synth = runner.calls.filter((c) => c.prompt.includes('one note per index'));
     expect(synth).toHaveLength(1);
     expect(synth[0]!.prompt).toContain('"claim":"claim-A"');
     expect(synth[0]!.prompt).toContain('"dimension":"correctness"');
@@ -173,15 +228,19 @@ describe('Example 1: review-changes', () => {
       }
       if (req.prompt.startsWith('Try to REFUTE this claim'))
         return { result: { refuted: false, reason: 'r' } };
-      return { result: { findings: [] } };
+      return { status: 'null' };
     });
-    const { handle } = start(dir, {
+    const { handle, logs } = start(dir, {
       runner,
       runId: 'rc-effort',
       script: example('review-changes'),
       args: { diffRef: 'main...HEAD', skepticEffort: 'medium' },
     });
-    await handle.promise;
+    // A synthesis that fails takes nothing away: the findings were confirmed before it ran.
+    const { findings } = (await handle.promise) as { findings: object[] };
+    expect(findings).toHaveLength(3);
+    expect(findings[0]).toMatchObject({ claim: 'c', severity: 'unknown', fix: '' });
+    expect(logs).toContain('severities and fixes are missing: the synthesis returned null');
     const verifiers = runner.calls.filter((c) => c.prompt.startsWith('Try to REFUTE this claim'));
     expect(verifiers).toHaveLength(9);
     expect(verifiers.every((c) => c.effort === 'medium')).toBe(true);
@@ -203,7 +262,7 @@ describe('Example 1: review-changes', () => {
     });
     expect(await handle.promise).toEqual({ findings: [] });
     expect(runner.liveCalls).toBe(3);
-    expect(runner.calls.some((c) => c.prompt.includes('by severity'))).toBe(false);
+    expect(runner.calls.some((c) => c.prompt.includes('one note per index'))).toBe(false);
     expect(logs).toContain('0 findings passed the vote');
   });
 });
@@ -248,7 +307,13 @@ describe('Example 2: find-edge-cases (loop-until-dry)', () => {
       script: example('find-edge-cases'),
       args: { target: 'src/journal.ts' },
     });
-    expect(await handle.promise).toEqual({ confirmed: [{ key: 'k1', desc: 'd1' }], rounds: 3 });
+    // k3 lost its verdict to a failed agent: neither confirmed nor dropped.
+    expect(await handle.promise).toEqual({
+      confirmed: [{ key: 'k1', desc: 'd1' }],
+      rounds: 3,
+      unverified: [{ key: 'k3', desc: 'd3' }],
+    });
+    expect(logs).toContain('1 got no verdict');
 
     const verifies = runner.calls.filter((c) => isVerify(c.prompt));
     expect(verifies).toHaveLength(3);

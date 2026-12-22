@@ -6,14 +6,14 @@ icon: "wrench"
 
 ## Agent options
 
-`agent(prompt, opts?)` takes these options. All are optional.
+`agent(prompt, opts?)` takes these options. All are optional. An option that is not in the table has no effect, and the run log says so.
 
 | Option | Meaning |
 |---|---|
 | `label` | The agent's name in the progress view, in `megaswarm show` and in branch names. |
 | `phase` | The phase this agent belongs to. Use it in parallel code instead of `phase()`. |
 | `schema` | A JSON Schema. The agent's answer is returned as an object validated against it. |
-| `model` | The model for this agent. Default: the run's model. |
+| `model` | The model for this agent: an ID, or [a short name](/megaswarm/runners#claude) such as `haiku`. Default: the run's model. |
 | `pdfs` | Base64-encoded PDF documents for a Gemini node, in order. See [PDF documents](/megaswarm/runners#pdf-documents). |
 | `effort` | `'low'`, `'medium'`, `'high'`, `'xhigh'` or `'max'`. |
 | `tools` | The names of the tools this agent may use. Default: the four read-only tools. |
