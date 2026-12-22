@@ -10,6 +10,14 @@ import path from 'node:path';
 import { writeAtomicJson } from './atomic-json.js';
 import { Budget, type BudgetLease } from './budget.js';
 import type { RecordedCall } from './call-order.js';
+import {
+  type CodeState,
+  codeStateId,
+  findStaleAnswers,
+  nameFiles,
+  readCodeState,
+  type StaleAnswers,
+} from './code-state.js';
 import { EMPTY_TOOL_REGISTRY, loadCustomTools, type ToolRegistry } from './custom-tools.js';
 import { EVENT_LOG_PROMPT_CHARS, readEventLines } from './event-log.js';
 import { Isolation, type WorktreeLease } from './isolation.js';
@@ -202,7 +210,7 @@ export async function checkRunMode(runDir: string, runner?: AgentRunner, seen = 
       'run_mode_mismatch',
     );
   }
-  return saved as { model?: string; runner?: string } | null;
+  return saved as { model?: string; runner?: string; code?: Record<string, CodeState> } | null;
 }
 
 export interface ReplayOptions extends Omit<RunOptions, 'resumeFromRunId' | 'replayFrom'> {
@@ -237,6 +245,10 @@ export function run(opts: RunOptions): RunHandle {
   let isolation: Isolation | undefined;
   let customTools: ToolRegistry = EMPTY_TOOL_REGISTRY;
   let runner: AgentRunner | undefined;
+  /** What the code looks like in this attempt, for its rows, and which saved answers are about other code. */
+  let codeId: string | undefined;
+  let stale: StaleAnswers | undefined;
+  let staleReused = false;
   const model = opts.model ?? DEFAULT_MODEL;
   const warnedBoards = new Set<string>();
   /** The files whose stack frames say where in the workflow an error came from. */
@@ -305,10 +317,20 @@ export function run(opts: RunOptions): RunHandle {
           frame.group,
         );
       }
+      const old = hit.code !== undefined && stale?.states.has(hit.code) === true;
+      if (old && !staleReused) {
+        staleReused = true;
+        const files = nameFiles(stale!.files);
+        emitLog(
+          `the code changed since earlier answers of this run were recorded${files && ` (${files})`}; ` +
+            'they are reused as they are. Start a new run to redo them',
+        );
+      }
       const call = ctx.recordCall(fields);
       emit({ type: 'agent_start', runId, ...call });
       recordPrompt(call.id, prompt, o, tools);
-      emit({ type: 'agent_end', runId, ...call, status: 'ok', cached: true, usage: hit.usage });
+      const end = { ...call, status: 'ok' as const, cached: true, usage: hit.usage };
+      emit({ type: 'agent_end', runId, ...end, ...(old ? { stale: true as const } : {}) });
       return Promise.resolve(copyValue(hit.result));
     }
 
@@ -485,6 +507,7 @@ export function run(opts: RunOptions): RunHandle {
             },
       worktree,
       writer: handoff,
+      code: codeId,
       trace: res?.trace,
       messages: control.messages(),
     });
@@ -684,7 +707,11 @@ export function run(opts: RunOptions): RunHandle {
     args = normalizeArgs(args);
     // Before the run dir too: agent() picks tools synchronously, and a bad tool file fails the start.
     ctx.assertRunning();
-    customTools = await ctx.waitFor(loadCustomTools({ tools: opts.tools, toolsDir }));
+    const [loadedTools, code] = await ctx.waitFor(
+      Promise.all([loadCustomTools({ tools: opts.tools, toolsDir }), readCodeState(cwd, stateDir)]),
+    );
+    customTools = loadedTools;
+    codeId = code && codeStateId(code);
     ctx.assertRunning();
     if (customTools.size > 0) emitLog(`custom tools: ${[...customTools.keys()].join(', ')}`);
     ctx.assertRunning();
@@ -699,6 +726,17 @@ export function run(opts: RunOptions): RunHandle {
     // spec 3.1: if the journal cannot be written the run does not start.
     journal = await Journal.open(runDir, { log: (m) => emitLog(m) });
     try {
+      if (before) {
+        const rows = journal.entries();
+        stale = await findStaleAnswers({
+          cwd,
+          stateDir,
+          rows,
+          saved: before.code,
+          now: code,
+          script: source,
+        });
+      }
       if (resume) ctx.assertRunning();
       // The cache key covers the prompt and the agent's own opts, not the run's default model or its
       // runner (changing the key would orphan every existing journal). So a resume that changes either
@@ -709,6 +747,7 @@ export function run(opts: RunOptions): RunHandle {
         model,
         runner: getRunner().constructor.name,
         dryRun: getRunner().dryRun === true,
+        code: code || before?.code ? { ...before?.code, ...(code && { [codeId!]: code }) } : undefined,
         replayedFrom: replaySeed
           ? withDefined({
               runId: replaySeed.sourceRunId,
@@ -749,6 +788,7 @@ export function run(opts: RunOptions): RunHandle {
           model,
           concurrency: opts.concurrency ?? defaultConcurrency(),
           budget: opts.budget instanceof Budget ? opts.budget.total : (opts.budget ?? null),
+          changed: stale && { files: stale.files.slice(0, 5), total: stale.files.length },
         }),
       });
       if (replaySeed) {

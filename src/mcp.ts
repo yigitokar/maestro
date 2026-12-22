@@ -8,6 +8,7 @@
 // the run (script rejects, journal stays) and skip a live agent (agent() → null). WorkflowGuide
 // returns the script-writing guide (skill/SKILL.md), so a client that only connected the server has it.
 
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -21,7 +22,7 @@ import {
   type ServerRequest,
 } from '@modelcontextprotocol/sdk/types.js';
 import { Budget } from './budget.js';
-import { formatInspectMarkdown, inspectRun, summarizeRun } from './inspect.js';
+import { formatInspectMarkdown, inspectRun, type RunSummary, summarizeRun } from './inspect.js';
 import { defaultConcurrency } from './scheduler.js';
 import { resolveStateDir } from './state-dir.js';
 import {
@@ -171,16 +172,16 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
     const lost = summary?.failures.length ? { failures: summary.failures } : {};
     const logs = summary?.logs.length ? { logs: summary.logs } : {};
     const vizUrl = vizUrls.get(runId);
-    if (!outcome.ok)
-      return text(
-        { runId, status: 'failed', error: outcome.error, stats: summary?.stats, ...lost, ...logs, vizUrl },
-        true,
-      );
-    const degraded = summary?.degraded ? { degraded: true, warning: summary.warning } : {};
+    const warning = summary?.warning;
+    if (!outcome.ok) {
+      const failed = { runId, status: 'failed', error: outcome.error, warning, stats: summary?.stats };
+      return text({ ...failed, ...lost, ...logs, vizUrl }, true);
+    }
     return text({
       runId,
       status: 'done',
-      ...degraded,
+      ...(summary?.degraded ? { degraded: true } : {}),
+      warning,
       stats: summary?.stats,
       ...lost,
       result: outcome.result,
@@ -189,17 +190,31 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
     });
   };
 
+  /** A run on disk that this server did not start, without a result to give. */
+  const noResultReply = (runId: string, summary: RunSummary): CallResult => {
+    const { status, stats, failures, logs } = summary;
+    const running =
+      'Another process is running this run, so this server cannot wait for it, stop it or show its agents. Ask again later.';
+    const warning =
+      status === 'running'
+        ? running
+        : status === 'interrupted'
+          ? summary.warning
+          : ['The run ended, but its result was not saved.', summary.warning].filter(Boolean).join(' ');
+    const lost = failures.length ? { failures } : {};
+    const reply = { runId, status, warning, stats, ...lost, ...(logs.length ? { logs } : {}) };
+    return text(reply, status !== 'running');
+  };
+
   // Every run of a server draws on one budget. Once it cannot admit an agent, each agent() call of a
   // new run throws, which parallel() turns into null: say so at the start and not only in the result.
-  const started = <T extends object>(res: T): CallResult => {
+  const started = <T extends { warning?: string }>(res: T): CallResult => {
     if (budget.total === null || budget.remaining() >= budget.reserve()) return text(res);
-    return text({
-      ...res,
-      warning:
-        `The token budget of this server is used up: ${budget.remaining()} of ${budget.total} output tokens are left ` +
-        `and one agent needs ${Math.ceil(budget.reserve())}. New agents will be refused; journaled answers are still reused. ` +
-        'Restart the server with a larger --budget.',
-    });
+    const spent =
+      `The token budget of this server is used up: ${budget.remaining()} of ${budget.total} output tokens are left ` +
+      `and one agent needs ${Math.ceil(budget.reserve())}. New agents will be refused; journaled answers are still reused. ` +
+      'Restart the server with a larger --budget.';
+    return text({ ...res, warning: res.warning ? `${spent} ${res.warning}` : spent });
   };
 
   // Resolves once the run settles or the client cancels the call. Progress goes out only when the
@@ -252,7 +267,7 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
         {
           name: WORKFLOW_RESULT_TOOL_NAME,
           description:
-            'Result of a Workflow run started earlier: { status: "running", liveAgents } while it runs, then { status: "done", result } or { status: "failed", error }, both with stats (agent counts, tokens, duration), failures (why agents or slots were lost) and the last log() lines. A "done" run with degraded: true has lost agents, so read its warning before you rely on the result. When available, vizUrl links to the live timeline or the saved report. Each live agent reports queued/running state, elapsed time, public activity, turns, token usage, canMessage and message delivery receipts. Also reads settled runs persisted on disk (<stateDir>/runs/<runId>/outcome.json) across MCP sessions. Prefer wait: true when awaiting completion: the call then returns only once the run settles, with concise live progress when the client requests notifications. Use wait: false to inspect agents before WorkflowMessage. Claude Code moves a call that runs past 2 minutes to the background and delivers its result as a notification. If a timeout ends the call, the run goes on: call WorkflowResult again.',
+            'Result of a Workflow run started earlier: { status: "running", liveAgents } while it runs, then { status: "done", result } or { status: "failed", error }, both with stats (agent counts, tokens, duration), failures (why agents or slots were lost) and the last log() lines. Read a warning before you rely on the result: degraded: true means that agents were lost, and a resumed run can rest on answers from before the code changed. { status: "interrupted" } means that the process that ran it is gone; the warning says how to resume it. When available, vizUrl links to the live timeline or the saved report. Each live agent reports queued/running state, elapsed time, public activity, turns, token usage, canMessage and message delivery receipts. Also reads settled runs persisted on disk (<stateDir>/runs/<runId>/outcome.json) across MCP sessions. Prefer wait: true when awaiting completion: the call then returns only once the run settles, with concise live progress when the client requests notifications. Use wait: false to inspect agents before WorkflowMessage. Claude Code moves a call that runs past 2 minutes to the background and delivers its result as a notification. If a timeout ends the call, the run goes on: call WorkflowResult again.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -443,12 +458,19 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
               : serverCwd;
           const stateDir = resolveStateDir(targetCwd, ctx.stateDir);
           const runDir = path.join(stateDir, 'runs', runId);
-          const persisted = await readOutcome(runDir);
+          let persisted = await readOutcome(runDir);
+          let summary: RunSummary | undefined;
+          if (persisted === undefined && existsSync(runDir)) {
+            summary = await summarizeRun(runDir, runId);
+            // It can have ended while its files were read.
+            persisted = await readOutcome(runDir);
+          }
           if (persisted !== undefined) return settledReply(runId, runDir, persisted);
+          if (summary) return noResultReply(runId, summary);
         }
         return text(
-          `unknown runId ${runId} (no settled run of that id on disk; a run another server process is still ` +
-            `running is not tracked; check runs/${runId} in the project's state directory)`,
+          `unknown runId ${runId}: this server did not start it, and there is no runs/${runId} in the state ` +
+            'directory of this project. For a run in another directory, pass its cwd.',
           true,
         );
       }

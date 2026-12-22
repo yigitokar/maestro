@@ -321,6 +321,7 @@ const SCRIPT = `
     if (!snap.outcomeVersion) state.outcome = null;
     else if (snap.outcome) state.outcome = snap.outcome;
     state.outcomeVersion = snap.outcomeVersion || null;
+    state.interrupted = !!snap.interrupted;
     state.skew = (snap.now || Date.now()) - Date.now();
     state.snapNow = snap.now || null;
   }
@@ -346,6 +347,19 @@ const SCRIPT = `
     return a.laneByKey[k];
   }
 
+  /**
+   * An attempt without a run_end whose process is gone (crash, kill): it ended at its last event, and so did
+   * the agents it left open.
+   */
+  function cutOff(a) {
+    if (!a || a.end) return;
+    a.end = { t: a.last, ok: false, error: 'Interrupted: this attempt stopped without writing its end record.' };
+    for (var k = 0; k < a.order.length; k++) {
+      var open = a.agents[a.order[k]];
+      if (open.end === null || open.end === undefined) { open.end = a.last; open.status = 'skipped'; open.noRow = true; }
+    }
+  }
+
   function buildAttempts(lines) {
     var attempts = [];
     var cur = null;
@@ -355,15 +369,7 @@ const SCRIPT = `
     for (var i = 0; i < lines.length; i++) {
       var l = lines[i];
       if (l.type === 'run_start') {
-        // An attempt without a run_end that a later one follows died (crash, kill): it ended at its last
-        // event, and so did the agents it left open.
-        if (cur && !cur.end) {
-          cur.end = { t: cur.last, ok: false, error: 'Interrupted: this attempt stopped without writing its end record.' };
-          for (var k = 0; k < cur.order.length; k++) {
-            var open = cur.agents[cur.order[k]];
-            if (open.end === null || open.end === undefined) { open.end = cur.last; open.status = 'skipped'; open.noRow = true; }
-          }
-        }
+        cutOff(cur);
         cur = newAttempt(l, l.t);
         attempts.push(cur);
         var ph = l.phases || [];
@@ -418,6 +424,7 @@ const SCRIPT = `
         a.end = l;
       }
     }
+    if (state.interrupted) cutOff(attempts[attempts.length - 1]);
     return attempts;
   }
 

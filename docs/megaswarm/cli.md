@@ -102,7 +102,7 @@ Lists the runs stored in a directory, newest first. `megaswarm ls` is the same c
 megaswarm runs [--limit <n>] [--cwd <dir>] [--state-dir <dir>]
 ```
 
-Each line shows the run id, its status (`done`, `failed` or `running`), the workflow name, the duration, agent counts and token usage. A replay counts seeded agents, but their tokens are charged only to the run that originally executed them.
+Each line shows the run id, its status (`done`, `failed`, `running` or `interrupted`), the workflow name, the duration, agent counts and token usage. An interrupted run is one whose process was killed; the line below it is the command that resumes it. A replay counts seeded agents, but their tokens are charged only to the run that originally executed them.
 
 ## `megaswarm show`
 

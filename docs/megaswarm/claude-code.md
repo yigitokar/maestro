@@ -28,7 +28,7 @@ With the default runner the server uses the `ANTHROPIC_API_KEY` in Claude Code's
 |---|---|
 | `Workflow` | Starts a run and returns at once with `{ runId, scriptPath, status: 'started' }`. |
 | `WorkflowGuide` | Returns the guide to writing a script. It takes no input and starts nothing. |
-| `WorkflowResult` | Returns a run's state: `running` with the agents now live, then `done` with the result or `failed` with the error. |
+| `WorkflowResult` | Returns a run's state: `running` with the agents now live, then `done` with the result or `failed` with the error, and what a reader has to know about them. |
 | `WorkflowInspect` | Returns a compact, agent-friendly failure summary (failed nodes, prompt and schema previews, errors, tool failures, and relevant upstream state) in Markdown or JSON. Pass `full: true` for complete recorded fields. |
 | `WorkflowReplay` | Forks upstream cached agents from a previous run into a new `runId` and re-executes live from a chosen node (`from`), keeping the original run untouched. |
 | `WorkflowStop` | Stops a run. Its journal stays, so it can be resumed. |
@@ -51,7 +51,19 @@ And optionally:
 
 A bad input, a missing or impure `meta` block, or a syntax error returns an error result at once; nothing starts.
 
+The reply has a `warning` when the run is unlikely to give what you expect: the server's token budget is used up, or saved answers that a resume can reuse were recorded before the code changed. See [Resume](/megaswarm/runs#resume).
+
 ### `WorkflowResult`
+
+Once a run has ended, the reply says whether its result can be trusted:
+
+- `degraded: true`: the run is `done`, but agents returned nothing or slots of `parallel()` and `pipeline()` were dropped, so the result may be incomplete.
+- `warning`: what is missing or out of date, in a sentence or two. For a run that was stopped it says how to finish it.
+- `stats`: agent counts, tokens, reused answers and duration.
+- `failures`: why agents and slots were lost, grouped by reason.
+- `logs`: the last `log()` lines and messages about the run.
+
+If the process that ran it was killed, the status is `interrupted` and the `warning` says how to resume it. A run that another process is working on is reported as `running`, but this server cannot wait for it or stop it.
 
 With `wait: true` the call stays open until the run ends, so there is no need to poll. Claude Code moves a call that takes longer than two minutes to the background and delivers the result as a notification.
 
@@ -118,7 +130,7 @@ The server takes `--cwd`, `--state-dir`, `--tools-dir`, `--budget`, `--concurren
 
 `--budget` is one pool for the session: all runs the server starts spend from the same budget.
 
-The server ends when Claude Code disconnects or exits. Runs in progress are stopped and can be resumed.
+The server ends when Claude Code disconnects or exits, or when it is asked to end with SIGTERM or SIGINT. Runs in progress are stopped and can be resumed.
 
 ## Your own tools
 

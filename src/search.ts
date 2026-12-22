@@ -24,7 +24,8 @@ export interface FileListing {
 }
 
 const toPosix = (p: string) => p.split(path.sep).join('/');
-const skipped = (rel: string) => rel.split('/').some((part) => SKIP_DIRS.has(part));
+/** `rel` lies in one of those directories. */
+export const skippedPath = (rel: string) => rel.split('/').some((part) => SKIP_DIRS.has(part));
 
 function git(cwd: string, args: string[], signal?: AbortSignal) {
   return runProcess('git', args, { cwd, timeout: GIT_TIMEOUT_MS, signal, env: agentCommandEnv() });
@@ -84,7 +85,7 @@ export async function listFiles(
     if (!listed) return walk(dir);
     out.byGit = true;
     if (listed.cut) out.capped = true;
-    const wanted = listed.paths.filter((p) => !skipped(p));
+    const wanted = listed.paths.filter((p) => !skippedPath(p));
     for (let i = 0; i < wanted.length && !full(); i += STAT_BATCH) {
       const batch = wanted.slice(i, i + STAT_BATCH).map((p) => path.join(dir, p));
       // A deleted file is still listed and has no stat. A submodule or nested repository is one entry, its
@@ -107,7 +108,7 @@ export async function listFiles(
       () => false,
     ));
   signal?.throwIfAborted();
-  if (ignored || skipped(relOf(start))) await walk(start);
+  if (ignored || skippedPath(relOf(start))) await walk(start);
   else await list(start);
   return out;
 }
@@ -118,7 +119,7 @@ export async function ignoredNote(root: string, dir: string, signal?: AbortSigna
   const res = await git(dir, args, signal).catch(() => undefined);
   signal?.throwIfAborted();
   if (res?.code !== 0) return '';
-  const paths = res.stdout.split('\0').filter((p) => p !== '' && !skipped(p));
+  const paths = res.stdout.split('\0').filter((p) => p !== '' && !skippedPath(p));
   const dirs = paths.filter((p) => p.endsWith('/'));
   const files = paths.length - dirs.length;
   if (paths.length === 0) return '';

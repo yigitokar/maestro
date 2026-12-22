@@ -12,7 +12,7 @@ Every run gets an id such as `20261025-150301-a1b2c3` and a directory `.megaswar
 |---|---|
 | `script.js` | The script as it ran. |
 | `args.json` | The arguments. |
-| `run.json` | The run's model, runner, `dryRun` flag and latest `attemptId`. |
+| `run.json` | The run's model, runner, `dryRun` flag and latest `attemptId`, and under `code` what the code looked like in each attempt: the commit and the files that differed from it. |
 | `calls.json` | The attempt ID, call count and ordered list of agent IDs, cache keys, labels, phases and groups. Includes cache hits. |
 | `journal.jsonl` | Each executed call adds a line with its key, status, result, token usage, trace and live message audit. Cache hits reuse existing lines. `model` is the model ID the runner reported sending, which differs from the requested one when the runner has its own model setting; it is `null` when the runner could not name the model and absent when it reported nothing. Failed and skipped calls also store `failureInput` with the full prompt, options, tool names and the model: the reported ID, else the requested one. |
 | `blobs/` | Results, traces and failure inputs larger than 64 KB, one file each. A row with `failureInputBlob: true` stores its input in `blobs/<key>.input.json`. |
@@ -44,6 +44,8 @@ Only one attempt can write to a local run directory at a time. If a resume repor
 
 **Keep the original execution mode.** Include `--dry-run` when resuming or replaying a dry run. To switch between dry and live execution, start a new run. Megaswarm rejects a mode change before starting agents or modifying the saved run. For older runs, it checks the recorded runner, earlier attempts and the sources of replayed answers. Start a new run if the old journal mixes modes or its origin can't be verified.
 
+**A reused answer can be about old code.** The files an agent reads are not part of the key. If you fix a bug and resume the review that found it, the reviewer's old answer comes back and still reports the bug. In a git repository Megaswarm records what the code looked like for each answer. When it reuses one and the files have changed since, it logs a warning with their names, and the run's `warning` says how many answers are affected. Committing the same content is not a change, and neither is editing the workflow script. To check the code again, start a new run. Ignored files are not compared, and answers saved before version 1.9 have no record, so there is no warning for them.
+
 **Writer results depend on Git.** Megaswarm records the branch and commit ID when a writer finishes. A cached writer keeps that branch even if its label changes. If the branch has moved, disappeared or lacks a recorded commit ID, the writer runs again and counts toward the new attempt's budget.
 
 When a stale result requires resetting the same branch, Megaswarm saves its previous tip under `refs/megaswarm/saved/` if it differs from the new base. The log gives the exact ref. List these refs with `git for-each-ref refs/megaswarm/saved` and recover one with `git branch recovered <saved-ref>`. These refs survive `megaswarm gc`.
@@ -52,6 +54,7 @@ When a stale result requires resetting the same branch, Megaswarm saves its prev
 
 - **Edit and rerun.** Change one prompt, and only that agent and the agents that depend on its answer run again.
 - **Continue after a stop.** Agents that were running when the run stopped are recorded as `skipped` and run on resume.
+- **Continue after a crash.** When the process is killed, answers that had arrived are already on disk. The run is listed as `interrupted`, with the command that resumes it.
 - **Raise the budget.** Agents that failed (`null`) or were skipped for lack of budget run again. Resume with a larger `--budget` to finish them.
 
 Without a script argument, `--resume <runId>` reuses the stored `script.js` and `args.json`. The CLI's retry command repeats the execution flags you supplied, including the runner and budget. When writing your own command, specify those flags again.
@@ -120,7 +123,7 @@ The MCP `WorkflowResult.liveAgents` and library `handle.liveAgents()` show queue
 megaswarm runs --limit 10
 ```
 
-Lists runs from newest to oldest with status, duration, agent counts and token usage. A replay counts seeded agents, but their tokens are charged only to the run that originally executed them.
+Lists runs from newest to oldest with status, duration, agent counts and token usage. A run without a result is `running` while the process that started it is alive, and `interrupted` once that process is gone. A replay counts seeded agents, but their tokens are charged only to the run that originally executed them.
 
 ```bash
 megaswarm show <runId>
