@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CODEX_MINIMAL_CONFIG_ARGS, CodexRunner, type CodexRunnerOptions } from '../src/codex-runner.js';
 import { FakeRunner } from '../src/testing/fake-runner.js';
+import { buildTools } from '../src/tools.js';
 import { DEFAULT_MODEL, type RunRequest, type ToolDef, type Usage } from '../src/types.js';
 import { run } from '../src/workflow.js';
 
@@ -540,7 +541,8 @@ describe('Codex app-server live transport', () => {
     git('add', '.gitignore');
     git('commit', '-qm', 'initial');
     scenario({ files: { 'changed.txt': 'new content' } });
-    const result = await runner().run(request({ isolated: true }).req);
+    const tools = buildTools(['edit_file'], true);
+    const result = await runner().run(request({ isolated: true, tools }).req);
     expect(result.status).toBe('ok');
     expect(await readFile(path.join(cwd, 'changed.txt'), 'utf8')).toBe('new content');
     expect(git('status', '--porcelain')).toBe('');

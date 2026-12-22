@@ -626,6 +626,7 @@ async function gcCommand(p: Parsed, io: CliIO): Promise<number> {
   }
   list('merged wf/* branches', res.mergedBranches);
   list('unmerged wf/* branches', res.unmergedBranches);
+  if (res.inUse.length > 0) list('in use by a run that is still going (never deleted)', res.inUse);
   if (p.flags.has('delete')) list('removed', res.removed);
   else
     out.push(

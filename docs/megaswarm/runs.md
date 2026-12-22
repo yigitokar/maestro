@@ -175,3 +175,5 @@ megaswarm gc --delete
 ```
 
 Deletes clean worktrees and merged branches. Worktrees with uncommitted work and unmerged branches are deleted only with `--delete --force`.
+
+Both are safe while a workflow is going. The worktrees and branches of a run whose process is alive are listed as in use and are never deleted, not even with `--force`. If they are still listed after that process was killed, another program has taken its process ID: delete the files in `.git/megaswarm/in-use/` and try again.

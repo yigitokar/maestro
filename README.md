@@ -368,7 +368,7 @@ megaswarm mcp [--cwd d] [--state-dir d] [--tools-dir d] [--budget 500k] [--concu
 
 The terminal progress tree displays live activity and tokens. `megaswarm show <runId> [label or live agent id]` reads the latest recorded activity; it can be stale after a process dies. Completed labeled rows include the message audit. Send live messages through the owning MCP server or library handle.
 
-`megaswarm gc` lists dirty worktrees and `wf/*` branches. The branches that count as merged are those that are an ancestor of HEAD or whose commits have all been cherry-picked. `--delete` deletes the worktrees that stayed clean and the merged branches. Dirty worktrees (uncommitted work) and unmerged branches are deleted only with `--delete --force`.
+`megaswarm gc` lists dirty worktrees and `wf/*` branches. The branches that count as merged are those that are an ancestor of HEAD or whose commits have all been cherry-picked. `--delete` deletes the worktrees that stayed clean and the merged branches. Dirty worktrees (uncommitted work) and unmerged branches are deleted only with `--delete --force`. Nothing that a live run uses is deleted, whatever the flags.
 
 ## The run directory and resume
 

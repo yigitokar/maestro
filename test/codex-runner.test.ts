@@ -751,6 +751,9 @@ describe('CodexRunner: arguments, tools and isolation', () => {
 });
 
 describe('CodexRunner: runner-side commits', () => {
+  /** An isolated agent that may write: a write tool is what gives an agent a branch. */
+  const writer = { isolated: true, tools: buildTools(['read_file', 'edit_file'], true) };
+
   it('commits isolated edits once with a clean tree, local identity and a 72-character subject', async () => {
     const { worktree, base } = await makeWorktree();
     scenario({
@@ -763,7 +766,7 @@ describe('CodexRunner: runner-side commits', () => {
     }
     const firstLine = `  Implement ${'a useful change '.repeat(10)}  `;
     const result = await new CodexRunner({ bin }).run(
-      makeReq({ cwd: worktree, isolated: true, prompt: `${firstLine}\nDo not include the second line.` }).req,
+      makeReq({ ...writer, cwd: worktree, prompt: `${firstLine}\nDo not include the second line.` }).req,
     );
     expect(result).toMatchObject({ result: 'written', status: 'ok' });
     expect(git(worktree, 'rev-list', '--count', `${base}..HEAD`)).toBe('1');
@@ -777,9 +780,25 @@ describe('CodexRunner: runner-side commits', () => {
     expect(records()[0]!.argv).not.toContain('--add-dir');
   });
 
+  it('leaves the changes of an isolated agent without a write tool in the working tree, and says so', async () => {
+    const { worktree, base } = await makeWorktree();
+    scenario({ files: { 'fix.txt': 'the fix' }, finalText: 'fixed', steps: [{ event: turn({}) }] });
+    const result = await new CodexRunner({ bin }).run(makeReq({ cwd: worktree, isolated: true }).req);
+    expect(result).toMatchObject({ result: 'fixed', status: 'ok' });
+    // A commit would leave the detached worktree clean, and it would be removed together with the fix.
+    expect(git(worktree, 'rev-parse', 'HEAD')).toBe(base);
+    expect(git(worktree, 'status', '--porcelain')).toBe('?? fix.txt');
+    const call = records()[0]!;
+    expect(flag(call.argv, '-s')).toBe('workspace-write');
+    expect(call.stdin).not.toMatch(/Megaswarm commits/);
+    expect(call.stdin).toMatch(
+      /are not handed over: everything that matters has to be in your final message/,
+    );
+  });
+
   it('does not create an empty commit for a successful unchanged isolated run', async () => {
     const { worktree, base } = await makeWorktree();
-    expect(await new CodexRunner({ bin }).run(makeReq({ cwd: worktree, isolated: true }).req)).toMatchObject({
+    expect(await new CodexRunner({ bin }).run(makeReq({ ...writer, cwd: worktree }).req)).toMatchObject({
       result: 'done',
       status: 'ok',
     });
@@ -808,7 +827,7 @@ describe('CodexRunner: runner-side commits', () => {
   ])('leaves changes uncommitted on $name', async ({ name: _name, schema, ...failed }) => {
     const { worktree, base } = await makeWorktree();
     scenario({ ...failed, files: { 'written.txt': 'audit me' } });
-    const result = await new CodexRunner({ bin }).run(makeReq({ cwd: worktree, isolated: true, schema }).req);
+    const result = await new CodexRunner({ bin }).run(makeReq({ ...writer, cwd: worktree, schema }).req);
     expect(result).toMatchObject({ result: null, status: 'null' });
     expect(result.error).toBeTruthy();
     expect(git(worktree, 'rev-parse', 'HEAD')).toBe(base);
@@ -831,7 +850,7 @@ describe('CodexRunner: runner-side commits', () => {
     await writeFile(hook, '#!/bin/sh\nprintf "  hook rejected writer commit  " >&2\nexit 1\n');
     await chmod(hook, 0o755);
     scenario({ files: { 'written.txt': 'audit me' }, finalText: 'done', steps: [{ event: turn({}) }] });
-    const result = await new CodexRunner({ bin }).run(makeReq({ cwd: worktree, isolated: true }).req);
+    const result = await new CodexRunner({ bin }).run(makeReq({ ...writer, cwd: worktree }).req);
     expect(result).toMatchObject({ result: null, status: 'null' });
     expect(result.error).toMatch(/runner-side commit failed/i);
     expect(result.error).toContain('hook rejected writer commit');
@@ -843,7 +862,7 @@ describe('CodexRunner: runner-side commits', () => {
   it('leaves an aborted writer dirty even after receiving turn.completed', async () => {
     const { worktree, base } = await makeWorktree();
     scenario({ files: { 'written.txt': 'audit me' }, hold: true, steps: [{ event: turn({}) }] });
-    const { req, controller } = makeReq({ cwd: worktree, isolated: true });
+    const { req, controller } = makeReq({ ...writer, cwd: worktree });
     req.onUsage = () => controller.abort();
     expect(await new CodexRunner({ bin, killGraceMs: 30 }).run(req)).toMatchObject({
       result: null,
