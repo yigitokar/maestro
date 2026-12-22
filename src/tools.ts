@@ -2,11 +2,12 @@
 // read-only allowlist) and the write set for isolated agents (write_file, edit_file, shell, git_commit).
 // Every input schema is strict: additionalProperties:false and every property in `required`.
 
-import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ToolRegistry } from './custom-tools.js';
 import { agentCommandEnv } from './git-env.js';
+import { type ProcResult, runProcess } from './run-process.js';
+import { type FileListing, ignoredNote, listFiles, searchFiles } from './search.js';
 import { MegaswarmError, type ToolDef } from './types.js';
 
 export const READ_TOOL_NAMES = ['read_file', 'grep', 'glob', 'bash'] as const;
@@ -17,12 +18,13 @@ const LINE_CAP = 2_000; // characters per returned line
 const READ_DEFAULT_LIMIT = 2_000; // lines
 const GREP_MATCH_CAP = 200;
 const GLOB_RESULT_CAP = 1_000;
-const WALK_FILE_CAP = 50_000;
-const GREP_FILE_SIZE_CAP = 2 * 1024 * 1024;
+const MB = 1024 * 1024;
+const GREP_FILE_SIZE_CAP = 2 * MB;
+/** A file the agent names in `path` is searched up to this size. */
+const GREP_NAMED_FILE_SIZE_CAP = 100 * MB;
+const GREP_TIMEOUT_MS = 30_000;
 const BASH_TIMEOUT_MS = 30_000;
 const SHELL_TIMEOUT_MS = 120_000;
-const MAX_BUFFER = 10 * 1024 * 1024;
-const SKIP_DIRS = new Set(['.git', 'node_modules']);
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -74,27 +76,6 @@ function toPosix(p: string): string {
   return p.split(path.sep).join('/');
 }
 
-/** Files under `dir` (recursive), skipping .git/node_modules and symlinks. Paths are absolute. */
-async function walk(dir: string, out: string[] = []): Promise<string[]> {
-  let entries: import('node:fs').Dirent[];
-  try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  for (const e of entries) {
-    if (out.length >= WALK_FILE_CAP) break;
-    const full = path.join(dir, e.name);
-    if (e.isDirectory()) {
-      if (!SKIP_DIRS.has(e.name)) await walk(full, out);
-    } else if (e.isFile()) {
-      out.push(full);
-    }
-  }
-  return out;
-}
-
 /** Small glob → RegExp: `**`, `*`, `?`, `{a,b}`; everything else literal. Matches whole posix paths. */
 export function globToRegExp(glob: string): RegExp {
   let re = '';
@@ -129,70 +110,6 @@ export function globToRegExp(glob: string): RegExp {
   }
   if (depth > 0) throw new Error(`unbalanced braces in glob: ${glob}`);
   return new RegExp(`^${re}$`);
-}
-
-interface ProcResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-  timedOut: boolean;
-  truncated: boolean;
-}
-
-/** execFile without a shell; stdin is closed so tools like rg never wait on it. */
-function runProcess(
-  file: string,
-  args: string[],
-  opts: { cwd: string; timeout: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv },
-): Promise<ProcResult> {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      file,
-      args,
-      {
-        cwd: opts.cwd,
-        timeout: opts.timeout,
-        maxBuffer: MAX_BUFFER,
-        signal: opts.signal,
-        env: opts.env ?? process.env,
-        encoding: 'utf8',
-      },
-      (err, stdout, stderr) => {
-        if (!err) {
-          resolve({ code: 0, stdout, stderr, timedOut: false, truncated: false });
-          return;
-        }
-        const e = err as NodeJS.ErrnoException & { code?: unknown; killed?: boolean; signal?: string };
-        if (e.name === 'AbortError') {
-          reject(new Error('aborted'));
-          return;
-        }
-        if (e.code === 'ENOENT') {
-          reject(new Error(`command not found: ${file}`));
-          return;
-        }
-        if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-          resolve({
-            code: 0,
-            stdout: String(stdout),
-            stderr: String(stderr),
-            timedOut: false,
-            truncated: true,
-          });
-          return;
-        }
-        const timedOut = e.killed === true && e.signal === 'SIGTERM';
-        resolve({
-          code: typeof e.code === 'number' ? e.code : 1,
-          stdout: String(stdout ?? ''),
-          stderr: String(stderr ?? ''),
-          timedOut,
-          truncated: false,
-        });
-      },
-    );
-    child.stdin?.end();
-  });
 }
 
 function formatProc(r: ProcResult): string {
@@ -402,71 +319,95 @@ const readFileTool: ToolDef = {
   },
 };
 
+/** "a, b and 3 more" */
+function shortList(names: string[], max = 3): string {
+  const more = names.length - max;
+  return names.slice(0, max).join(', ') + (more > 0 ? ` and ${more} more` : '');
+}
+
 const grepTool: ToolDef = {
   name: 'grep',
   description:
     'Search file contents with a JavaScript regular expression. path (null = working directory) may be a ' +
-    'file or directory; glob (null = all files) filters file paths, e.g. "**/*.ts". Skips .git and ' +
-    'node_modules. Returns "file:line:text" lines.',
+    'file or directory; glob (null = all files) filters file paths, e.g. "**/*.ts". Skips .git, ' +
+    'node_modules, files ignored by git and files over 2 MB; name one of them in path to search it ' +
+    'anyway. Returns "file:line:text" lines.',
   inputSchema: strictObject({ pattern: { type: 'string' }, path: nullableString, glob: nullableString }),
   write: false,
   async run(input, ctx) {
-    const re = new RegExp(str(input, 'pattern'));
+    const pattern = str(input, 'pattern');
+    new RegExp(pattern); // a bad pattern is answered here, with the message of the engine
     const root = path.resolve(ctx.cwd);
     const start = resolveInside(root, optStr(input, 'path') ?? '.');
-    const stat = await fs.stat(start);
-    const files = stat.isDirectory() ? await walk(start) : [start];
     const glob = optStr(input, 'glob');
     const globRe = glob ? globToRegExp(glob) : undefined;
-    const results: string[] = [];
-    let truncated = false;
-    outer: for (const file of files) {
-      const rel = toPosix(path.relative(root, file));
-      if (globRe && !globRe.test(glob!.includes('/') ? rel : path.basename(file))) continue;
-      const fst = await fs.stat(file);
-      if (fst.size > GREP_FILE_SIZE_CAP) continue;
-      const buf = await fs.readFile(file);
-      if (buf.subarray(0, 8192).includes(0)) continue; // binary
-      const lines = buf.toString('utf8').split('\n');
-      for (let i = 0; i < lines.length; i++) {
-        if (re.test(lines[i]!)) {
-          if (results.length >= GREP_MATCH_CAP) {
-            truncated = true;
-            break outer;
-          }
-          results.push(`${rel}:${i + 1}:${capLine(lines[i]!)}`);
-        }
-      }
+    const keep = (rel: string) =>
+      !globRe || globRe.test(glob!.includes('/') ? rel : path.posix.basename(rel));
+    const named = !(await fs.stat(start)).isDirectory();
+    const rel = toPosix(path.relative(root, start));
+    const listing: FileListing = named
+      ? { files: keep(rel) ? [rel] : [], capped: false, byGit: false }
+      : await listFiles(root, start, keep, ctx.signal);
+    const sizeCap = named ? GREP_NAMED_FILE_SIZE_CAP : GREP_FILE_SIZE_CAP;
+    const found = await searchFiles(
+      { root, files: listing.files, pattern, matchCap: GREP_MATCH_CAP, lineCap: LINE_CAP, sizeCap },
+      { timeout: GREP_TIMEOUT_MS, signal: ctx.signal },
+    );
+
+    const notes: string[] = [];
+    if (found.truncated)
+      notes.push(`... (truncated: more than ${GREP_MATCH_CAP} matches; narrow the pattern or path)`);
+    if (found.big.length > 0) {
+      notes.push(
+        named
+          ? `${rel} is over ${sizeCap / MB} MB and was not searched; use bash: rg -n PATTERN FILE`
+          : `Not searched because over ${sizeCap / MB} MB: ${shortList(found.big)}. Name a file in path to search it.`,
+      );
     }
-    if (results.length === 0) return 'No matches.';
-    let out = results.join('\n');
-    if (truncated)
-      out += `\n... (truncated: more than ${GREP_MATCH_CAP} matches; narrow the pattern or path)`;
-    return capOutput(out);
+    if (named && found.binary > 0) notes.push(`${rel} is a binary file and was not searched.`);
+    if (found.unreadable > 0) notes.push(`${found.unreadable} files could not be read.`);
+    if (listing.capped)
+      notes.push(`Only the first ${listing.files.length} files were searched; narrow path or glob.`);
+    if (found.matches.length > 0) return [capOutput(found.matches.join('\n')), ...notes].join('\n');
+    const ignored = listing.byGit ? await ignoredNote(root, start, ctx.signal) : '';
+    return ['No matches.', ...notes, ...(ignored ? [ignored] : [])].join('\n');
   },
 };
+
+/** The directory a glob names before its first wildcard: "dist" for "dist/**\/*.js", '.' for "*.ts". */
+function globBase(pattern: string): string {
+  const parts = pattern.split('/').slice(0, -1);
+  const wild = parts.findIndex((part) => /[*?{]/.test(part));
+  return (wild === -1 ? parts : parts.slice(0, wild)).join('/') || (pattern.startsWith('/') ? '/' : '.');
+}
 
 const globTool: ToolDef = {
   name: 'glob',
   description:
     'List files whose path (relative to the working directory) matches a glob: ** (any depth), * , ?, ' +
-    '{a,b}. Skips .git and node_modules. Sorted.',
+    '{a,b}. Skips .git, node_modules and files ignored by git, unless the pattern starts with such a ' +
+    'directory ("dist/**"). Sorted.',
   inputSchema: strictObject({ pattern: { type: 'string' } }),
   write: false,
   async run(input, ctx) {
-    const re = globToRegExp(str(input, 'pattern'));
+    const pattern = str(input, 'pattern');
+    const re = globToRegExp(pattern);
     const root = path.resolve(ctx.cwd);
-    const matches = (await walk(root))
-      .map((f) => toPosix(path.relative(root, f)))
-      .filter((rel) => re.test(rel));
-    matches.sort();
-    if (matches.length === 0) return 'No files matched.';
+    const start = resolveInside(root, globBase(pattern));
+    if (!(await fs.stat(start).catch(() => undefined))?.isDirectory()) return 'No files matched.';
+    const listing = await listFiles(root, start, (rel) => re.test(rel), ctx.signal);
+    const matches = listing.files.sort();
+    const capped = listing.capped ? `\nOnly the first ${matches.length} files were listed.` : '';
+    if (matches.length === 0) {
+      const ignored = listing.byGit ? await ignoredNote(root, start, ctx.signal) : '';
+      return `No files matched.${ignored ? `\n${ignored}` : ''}`;
+    }
     const shown = matches.slice(0, GLOB_RESULT_CAP);
     let out = shown.join('\n');
     if (matches.length > shown.length) {
       out += `\n... (truncated: ${matches.length} files matched, showing ${GLOB_RESULT_CAP})`;
     }
-    return capOutput(out);
+    return capOutput(out) + capped;
   },
 };
 
