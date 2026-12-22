@@ -1,10 +1,12 @@
 // An agent reads "No matches" as "it does not exist". These tests hold grep, glob and `rg` to that: what
 // exists is found, and what was not searched is said.
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runProcess } from '../src/run-process.js';
 import { searchFiles } from '../src/search.js';
@@ -201,6 +203,46 @@ describe('runProcess', () => {
     const res = await runProcess('bash', ['-c', command], { cwd: dir, timeout: 300 });
     expect(res).toMatchObject({ stdout: 'first\n', timedOut: true });
     expect(Date.now() - started).toBeLessThan(6_000);
+  });
+
+  it('is not late when only a background process is left', async () => {
+    const command = 'echo built; (sleep 8 &); echo started';
+    const res = await runProcess('bash', ['-c', command], { cwd: dir, timeout: 300 });
+    expect(res).toMatchObject({ code: 0, stdout: 'built\nstarted\n', timedOut: false });
+    const failed = await runProcess('bash', ['-c', '(sleep 8 &); exit 3'], { cwd: dir, timeout: 300 });
+    expect(failed).toMatchObject({ code: 3, timedOut: false });
+  });
+
+  /** Runs `code` in a process of its own, which has runProcess and ends when nothing keeps it. */
+  const alone = (code: string, prefix = '') => {
+    const module = fileURLToPath(new URL('../src/run-process.ts', import.meta.url));
+    const source = `import fs from 'node:fs';\nimport { runProcess } from ${JSON.stringify(module)};\n${code}`;
+    const args = ['-c', `${prefix}exec "$0" --input-type=module -e "$1"`, process.execPath, source];
+    return promisify(execFile)('bash', args, { cwd: dir, timeout: 20_000 });
+  };
+
+  it('does not keep the process alive for what an aborted command leaves behind', async () => {
+    const started = Date.now();
+    const { stdout } = await alone(`
+      const signal = AbortSignal.timeout(300);
+      const opts = { cwd: '.', timeout: 60_000, signal };
+      await runProcess('bash', ['-c', 'sleep 8; echo'], opts).catch((e) => console.log(e.message));`);
+    expect(stdout).toBe('aborted\n');
+    expect(Date.now() - started).toBeLessThan(6_000);
+  });
+
+  it('only rejects when no more files can be opened', async () => {
+    const { stdout } = await alone(
+      `
+      console.log('start'); // stdout is opened at its first use
+      const held = [];
+      try { for (;;) held.push(fs.openSync('/dev/null', 'r')); } catch {}
+      await runProcess('true', [], { cwd: '.', timeout: 9_000 }).catch((e) => console.log(e.message));
+      for (const fd of held) fs.closeSync(fd);
+      console.log((await runProcess('echo', ['on'], { cwd: '.', timeout: 9_000 })).stdout);`,
+      'ulimit -n 100; ',
+    );
+    expect(stdout).toMatch(/^start\ncannot run true: spawn .*EMFILE\non\n/);
   });
 
   it('keeps the beginning of an endless output', async () => {
