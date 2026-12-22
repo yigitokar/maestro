@@ -6,6 +6,7 @@
 import vm from 'node:vm';
 import { parse } from 'acorn';
 import { checkPdfInputs } from './pdf-input.js';
+import { ownPromises } from './run-error.js';
 import { assertSatisfiableSchema } from './schema.js';
 import type { AgentOpts, BudgetView, WorkflowMeta } from './types.js';
 import { LIMITS, MegaswarmError } from './types.js';
@@ -27,12 +28,18 @@ export interface HostHooks {
   /** Default: LIMITS.maxItemsPerCall. */
   checkItems?(count: number, where: 'parallel' | 'pipeline'): void;
   /**
-   * Called when parallel()/pipeline() turns a throw (or a non-function slot/stage) into null, so the host
-   * can log how many items dropped (spec Seviye 1 "kaç öğe düştüğünü log() ile söyler", Seviye 4 "No silent caps").
+   * Called when parallel()/pipeline() turns a throw into null, so the host can log how many items dropped
+   * (spec Seviye 1 "kaç öğe düştüğünü log() ile söyler", Seviye 4 "No silent caps").
    */
   onSwallowed?(where: 'parallel' | 'pipeline', index: number, error: unknown): void;
   /** Called with what works but is not what the script's author meant. It can repeat; say it once. */
   onWarning?(message: string): void;
+  /**
+   * Called with a failure that did not end the script: of the named call, or of a promise that the script made
+   * itself and does not await (only in a process that gives those to `noteStrayRejection`). Returns whether it
+   * could be said.
+   */
+  onLost?(error: unknown, call?: string): boolean;
 }
 
 type CheckItems = (count: number, where: 'parallel' | 'pipeline') => void;
@@ -273,10 +280,10 @@ function isPromise(value: unknown): value is PromiseLike<unknown> {
 }
 
 /**
- * parallel(thunks): turns per-slot runtime throws and empty slots into null, while rethrowing fatal
- * script/environment invariant violations (`isFatalScriptError`). A promise, as in `parallel([agent(p)])`,
- * is awaited like the function that should be there: its agent runs already. Any other value rejects the
- * call before a slot starts.
+ * parallel(thunks): turns per-slot runtime throws into null, while rethrowing fatal script/environment
+ * invariant violations (`isFatalScriptError`). An empty slot is null too. A promise, as in
+ * `parallel([agent(p)])`, is awaited like the function that should be there: its agent runs already. Any
+ * other value rejects the call before a slot starts.
  */
 export function makeParallel(
   checkItems: CheckItems = defaultCheckItems,
@@ -288,11 +295,13 @@ export function makeParallel(
     const count = thunks.length;
     checkItems(count, 'parallel');
     let promises = false;
+    const missing: number[] = [];
     for (let i = 0; i < count; i++) {
       const slot: unknown = thunks[i];
-      if (isPromise(slot)) promises = true;
-      // A slot without a value (`deep && (() => ...)`, a hole) is only empty.
-      else if (typeof slot !== 'function' && slot !== undefined && slot !== null && slot !== false) {
+      if (slot === undefined) missing.push(i);
+      else if (isPromise(slot)) promises = true;
+      // `deep && (() => ...)` and `files.length && (() => ...)` leave a slot empty on purpose.
+      else if (slot && typeof slot !== 'function') {
         throw invalidCall(
           `parallel() slot ${i} is ${Array.isArray(slot) ? 'an array' : `of type ${typeof slot}`}, not a ` +
             'function. Wrap each call: parallel(items.map((item) => () => agent(...)))',
@@ -305,16 +314,21 @@ export function makeParallel(
           'throws then ends the run instead of giving null. Wrap each call: () => agent(...)',
       );
     }
-    // Index loop, not map(): map skips holes, and a hole is a "not a function" slot that must be null.
+    // Often on purpose too (`args.x?.y && ...`), but a misspelled name looks the same.
+    if (missing.length > 0) {
+      const named = `${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', ...' : ''}`;
+      onWarning?.(
+        `parallel(): nothing ran in slot${missing.length > 1 ? 's' : ''} ${named}, undefined was given`,
+      );
+    }
+    // Index loop, not map(): map skips holes, and a hole must be null.
     const slots: Promise<unknown>[] = [];
     for (let i = 0; i < count; i++) {
       const thunk = thunks[i];
       slots.push(
         (async () => {
           try {
-            if (isPromise(thunk)) return await thunk;
-            if (typeof thunk !== 'function') throw new TypeError(`parallel() slot ${i} is not a function`);
-            return await thunk();
+            return isPromise(thunk) ? await thunk : thunk ? await thunk() : null;
           } catch (e) {
             if (isFatalScriptError(e)) throw e;
             reportSwallowed(onSwallowed, 'parallel', i, e);
@@ -454,6 +468,38 @@ export async function runScript(
   function workflow(ref: string | { scriptPath: string }, wfArgs?: unknown): Promise<unknown> {
     return hooks.workflow(ref, wfArgs);
   }
+  // A script may await a promise later or never. When it fails meanwhile, nothing handles that, and Node ends
+  // the process for it. So the failures of the calls are handled here, and every other promise of the script is
+  // known to be one of its own.
+  const lost = (error: unknown, call?: string) => hooks.onLost?.(error, call) ?? false;
+  let done = false;
+  /** What the script itself failed with. */
+  let end: { error: unknown } | undefined;
+  const failed = new Map<unknown, string>();
+  const sayFailed = () => {
+    for (const [error, name] of failed) if (!end || end.error !== error) lost(error, name);
+    failed.clear();
+  };
+  /** A call as the script gets it. */
+  const watched =
+    <A extends unknown[]>(name: string, call: (...callArgs: A) => Promise<unknown>) =>
+    (...callArgs: A): Promise<unknown> => {
+      // The stack has to reach the script, or an error from deep in a schema cannot say which call it is about.
+      const limit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 50;
+      try {
+        const promise = mark(Promise.resolve(call(...callArgs)));
+        promise.catch((error: unknown) => {
+          failed.set(error, name);
+          // Where the script awaits it, the failure is on its way through the script now and may end it.
+          if (done) sayFailed();
+          else setImmediate(sayFailed);
+        });
+        return promise;
+      } finally {
+        Error.stackTraceLimit = limit;
+      }
+    };
   const budget: BudgetView = Object.freeze({
     get total() {
       return hooks.budget.total;
@@ -463,15 +509,27 @@ export async function runScript(
   });
 
   const context = vm.createContext({
-    agent,
-    parallel: makeParallel(checkItems, hooks.onSwallowed?.bind(hooks), hooks.onWarning?.bind(hooks)),
-    pipeline: makePipeline(checkItems, hooks.onSwallowed?.bind(hooks)),
+    agent: watched('agent', agent),
+    parallel: watched(
+      'parallel',
+      makeParallel(checkItems, hooks.onSwallowed?.bind(hooks), hooks.onWarning?.bind(hooks)),
+    ),
+    pipeline: watched('pipeline', makePipeline(checkItems, hooks.onSwallowed?.bind(hooks))),
     phase,
     log,
     args,
     budget,
-    workflow,
+    workflow: watched('workflow', workflow),
   });
+  const mark = ownPromises(vm.runInContext('Promise.prototype', context), lost);
   vm.runInContext(DETERMINISM_OVERRIDES, context);
-  return await script.runInContext(context);
+  try {
+    return await script.runInContext(context);
+  } catch (error) {
+    end = { error };
+    throw error;
+  } finally {
+    done = true;
+    sayFailed();
+  }
 }

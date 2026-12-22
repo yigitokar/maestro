@@ -4,7 +4,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { estimateCostUsd } from '../src/eval.js';
 import { resolveGeminiModel } from '../src/gemini-runner.js';
 import { hashCall } from '../src/journal.js';
@@ -53,6 +53,15 @@ describe('the meta block', () => {
       message: expect.stringMatching(/phases\[0\]\.model must be a string/),
     });
   });
+});
+
+it('a script can put a then of its own on the promise of a call', async () => {
+  const { result } = await go(`const p = agent('a');
+const { then } = p;
+let used = 0;
+p.then = function (...handlers) { used++; return then.apply(this, handlers); };
+return [await p, used];`);
+  expect(result).toEqual(['r:a', 1]);
 });
 
 describe('agent options', () => {
@@ -123,14 +132,127 @@ describe('parallel()', () => {
     expect(runner.calls).toEqual([]);
   });
 
-  it('keeps an empty slot as null, for `condition && (() => ...)`', async () => {
-    const { result } = await go(`return parallel([false && (() => 1), undefined, null, () => agent('a')])`);
-    expect(result).toEqual([null, null, null, 'r:a']);
+  it('keeps an empty slot as null, for `condition && (() => ...)`, whatever the condition gives', async () => {
+    const { result, logs } = await go(
+      `return parallel([false, [].length, '', null].map((c) => c && (() => 1)).concat(() => agent('a')))`,
+    );
+    expect(result).toEqual([null, null, null, null, 'r:a']);
+    expect(logs).toEqual([]);
+    // A misspelled name gives undefined too, so that is said; it does not count as lost.
+    const missing = await go(`return parallel([args?.x?.y && (() => 1), ({}).reviw, () => agent('a')])`);
+    expect(missing.result).toEqual([null, null, 'r:a']);
+    expect(missing.logs).toEqual(['parallel(): nothing ran in slots 0, 1, undefined was given']);
+  });
+
+  it('fails as a promise does, so .catch() and allSettled() work around a wrong call', async () => {
+    const { result } = await go(
+      `const none = await pipeline(undefined, (x) => agent(x)).catch(() => 'none');
+       const groups = [['a'], undefined].map((group) => pipeline(group, (x) => agent(x)));
+       return [none, (await Promise.allSettled(groups)).map((group) => group.status)];`,
+    );
+    expect(result).toEqual(['none', ['fulfilled', 'rejected']]);
   });
 
   it('pipeline() refuses a promise where a stage is expected', async () => {
     const { result } = await go(`return pipeline([1, 2], agent('a'))`);
     expect(result).toMatchObject({ message: expect.stringMatching(/pipeline\(\) stage 0 is a promise/) });
+  });
+});
+
+// Without a handler such a failure ends the process. Vitest reports it as an error of this file.
+describe('a call that fails while nothing awaits it', () => {
+  const cases: Array<[string, string, RegExp]> = [
+    ['parallel', `parallel([() => nope()])`, /: nope is not defined \(at script\.js:2:\d+\)$/],
+    ['parallel', `parallel('a')`, /: parallel\(\) expects an array of functions \(at script\.js:2:\d+\)$/],
+    ['pipeline', `pipeline([1], () => nope())`, /: nope is not defined \(at script\.js:2:\d+\)$/],
+    ['workflow', `workflow('nope')`, /: workflow\(\): unknown workflow "nope"/],
+  ];
+
+  it.each(cases)('%s() is said while the script goes on: %s', async (name, call, reason) => {
+    const { result, logs } = await go(`${call}; await agent('b'); return 1`);
+    expect(result).toBe(1);
+    expect(logs).toEqual([expect.stringMatching(reason)]);
+    expect(logs[0]).toMatch(new RegExp(`^${name}\\(\\) failed: `));
+  });
+
+  it.each(cases)('%s() still ends the script that awaits it later: %s', async (_, call, reason) => {
+    const { result, logs } = await go(`const p = ${call}; await agent('b'); await agent('c'); return p`);
+    expect(`: ${(result as Error).message} (at script.js:2:1)`).toMatch(reason);
+    expect(logs).toHaveLength(1);
+  });
+
+  it.each(cases)('%s() that is awaited is not said twice: %s', async (name, call) => {
+    expect((await go(`return await ${call}`)).logs).toEqual([]);
+    const { logs } = await go(`return parallel([() => ${call}])`);
+    expect(logs.filter((line) => line.startsWith(`${name}() failed`))).toEqual([]);
+  });
+
+  it.each([
+    `CALL; await agent('b'); return 1`,
+    `const p = CALL; await agent('b'); return p`,
+    `return await CALL`,
+    `return parallel([() => CALL, () => agent('b')])`,
+    `return pipeline(['x'], () => CALL, (r) => r.branchName)`,
+  ])('is in the log once when it is an agent, as the failure of the agent: %s', async (body) => {
+    let failed = () => {};
+    const over = new Promise<void>((resolve) => {
+      failed = resolve;
+    });
+    const runner = new FakeRunner(async () => {
+      await over;
+      return { result: 'b' };
+    });
+    const call = `agent('w', { label: 'w', isolation: 'worktree' })`;
+    const handle = run({ cwd, runner, script: META + body.replace('CALL', call) });
+    const logs: string[] = [];
+    handle.events.on('log', (e: { message: string }) => logs.push(e.message));
+    handle.events.on('agent_end', () => failed());
+    await handle.promise.catch(() => {});
+    expect(logs).toEqual([expect.stringMatching(/^agent w failed: git rev-parse .* not a git repository/)]);
+  });
+
+  it('is said before the script waits for what never comes, and only once', async () => {
+    const h = run({
+      script: `${META}let ready; const files = new Promise((resolve) => { ready = resolve; });
+parallel([async () => ready(split(await agent('list the files')))]);
+return files;`,
+      cwd,
+      runner: new FakeRunner(),
+    });
+    const logs: string[] = [];
+    h.events.on('log', (e: { message: string }) => logs.push(e.message));
+    await vi.waitFor(() => expect(logs).toHaveLength(1));
+    expect(logs[0]).toMatch(/^parallel\(\) failed: split is not defined/);
+    h.stop();
+    await expect(h.promise).rejects.toMatchObject({ code: 'run_stopped' });
+    expect(logs).toHaveLength(1);
+  });
+
+  it('is named when the script then fails for that reason', async () => {
+    const { result, logs } = await go(
+      `const state = {};
+       parallel([async () => { state.files = split(await agent('list the files')); }]);
+       await agent('read the docs'); await agent('and more');
+       return state.files.length;`,
+    );
+    expect(result).toMatchObject({ message: expect.stringMatching(/Cannot read properties of undefined/) });
+    expect(logs).toEqual([expect.stringMatching(/^parallel\(\) failed: split is not defined/)]);
+  });
+
+  it('is said also when it ends the script later, after a cleanup', async () => {
+    const { result, logs } = await go(
+      `try { await pipeline(['a'], (x) => lod(x)); } finally { await agent('clean up'); }`,
+    );
+    expect(result).toMatchObject({ message: 'lod is not defined' });
+    expect(logs).toEqual([
+      expect.stringMatching(/^pipeline\(\) failed: lod is not defined \(at script\.js:2/),
+    ]);
+  });
+
+  it('is said also when it fails after the script is done', async () => {
+    const { result, logs } = await go(`parallel([() => agent('a').then(() => nope())]); return 1`);
+    expect(result).toBe(1);
+    expect(logs).toEqual([expect.stringMatching(/^parallel\(\) failed: nope is not defined/)]);
   });
 });
 

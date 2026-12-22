@@ -29,7 +29,7 @@ function hooks(onSwallowed?: HostHooks['onSwallowed']): HostHooks {
 }
 
 describe('makeParallel onSwallowed', () => {
-  it('reports each thrown or empty slot with its index and error', async () => {
+  it('reports each slot that threw, with its index and error, and no slot that is only empty', async () => {
     const seen: Array<[string, number, string]> = [];
     const parallel = makeParallel(undefined, (where, i, e) => seen.push([where, i, (e as Error).message]));
     const out = await parallel([
@@ -40,20 +40,18 @@ describe('makeParallel onSwallowed', () => {
       async () => {
         throw new Error('async');
       },
-      null as any,
+      ...([null, false, 0, ''] as any[]),
       async () => null,
     ]);
-    expect(out).toEqual([1, null, null, null, null]);
+    expect(out).toEqual([1, null, null, null, null, null, null, null]);
     // Settle order is timing-dependent; the index identifies the slot.
     seen.sort((a, b) => a[1] - b[1]);
     expect(seen.map(([w, i]) => [w, i])).toEqual([
       ['parallel', 1],
       ['parallel', 2],
-      ['parallel', 3],
     ]);
     expect(seen[0]![2]).toBe('sync');
     expect(seen[1]![2]).toBe('async');
-    expect(seen[2]![2]).toMatch(/not a function/);
   });
 
   it('a thunk that returns null is not reported', async () => {

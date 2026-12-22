@@ -507,6 +507,9 @@ export async function inspectRun(
 
   const evMeta = parseEventMetadata(events);
   const rowsByKey = new Map(rawRows.map((row) => [row.key, row]));
+  // An answer that was reused is the last good one, also when a later try gave none.
+  for (const row of rawRows)
+    if (row.status === 'ok' && evMeta.cachedInLastAttempt.has(row.key)) rowsByKey.set(row.key, row);
   // Cache hits have no new row. Take their position and labels from this invocation.
   const latestRows =
     evMeta.lastStartIdx < 0

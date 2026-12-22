@@ -465,6 +465,7 @@ async function collectRunMetrics(runDir: string, prices: Record<string, ModelPri
     }
   }
   const invokedKeys = new Set<string>();
+  const reusedKeys = new Set<string>();
   const promptModels = new Map<number, string>();
   let defaultModel: string | undefined;
   let runner: string | undefined;
@@ -491,8 +492,10 @@ async function collectRunMetrics(runDir: string, prices: Record<string, ModelPri
       promptModels.set(ev.id, ev.model);
     } else if (ev.type === 'agent_end' && lastStartIdx >= 0) {
       agentCalls++;
-      if (ev.cached) journalCacheHits++;
-      else {
+      if (ev.cached) {
+        journalCacheHits++;
+        reusedKeys.add(ev.key);
+      } else {
         addUsage(liveUsage, ev.usage);
         if (estimatedCostUsd !== null && (totalInput(ev.usage) > 0 || ev.usage.output_tokens > 0)) {
           // A null model is the runner's own word that it ran on a model it cannot name: no guess then.
@@ -512,8 +515,9 @@ async function collectRunMetrics(runDir: string, prices: Record<string, ModelPri
     journalCacheHits = rows.filter((r) => r.cachedFrom !== undefined).length;
     estimatedCostUsd = totalInput(usage) > 0 || usage.output_tokens > 0 ? null : 0;
   }
+  // An answer that was reused is a good one, also when a later try gave none.
   const failedAgents = [...latestByKey.values()].filter(
-    (r) => r.status !== 'ok' && (lastStartIdx < 0 || invokedKeys.has(r.key)),
+    (r) => r.status !== 'ok' && !reusedKeys.has(r.key) && (lastStartIdx < 0 || invokedKeys.has(r.key)),
   ).length;
   return {
     estimatedCostUsd,

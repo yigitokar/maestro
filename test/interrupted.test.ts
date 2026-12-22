@@ -162,6 +162,13 @@ it('an id that exists nowhere is still unknown', async () => {
 });
 
 describe('a signal that asks the process to end', () => {
+  // main() leaves this handler to its process. Here it would hide stray rejections from Vitest.
+  const others = process.listeners('unhandledRejection');
+  afterEach(() => {
+    for (const listener of process.listeners('unhandledRejection'))
+      if (!others.includes(listener)) process.off('unhandledRejection', listener);
+  });
+
   /** The handlers that main() adds; calling them is what the signal would do, without ending the test. */
   function handlers(signal: NodeJS.Signals) {
     const before = process.listeners(signal);

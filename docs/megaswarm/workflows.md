@@ -70,7 +70,7 @@ const [a, b] = await parallel([
 ])
 ```
 
-Pass functions, not promises: `() => agent(...)`, not `agent(...)`. With a promise the result is still used, but an `agent()` call that throws ends the whole run, and the log says so once. A slot that holds anything else, such as a string or an object, rejects the call before an agent starts. An empty slot (`undefined`, `null` or `false`) gives `null`, so `deep && (() => agent(...))` works.
+Pass functions, not promises: `() => agent(...)`, not `agent(...)`. With a promise the result is still used, but an `agent()` call that throws ends the whole run, and the log says so once. With anything else in a slot, such as a string or an object, the call fails before an agent starts. An empty slot gives `null`, so `deep && (() => agent(...))` and `files.length && (() => agent(...))` work. When a slot is `undefined`, which a misspelled name gives too, the log says so.
 
 ### `pipeline(items, ...stages)`
 
@@ -108,6 +108,7 @@ Megaswarm separates two kinds of failure. Something that went wrong with one age
 | The `maxAgents` cap is reached | `agent()` throws |
 | A write tool is requested without isolation | `agent()` throws |
 | `effort` or `isolation` has a value that does not exist | `agent()` throws |
+| The worktree of an isolated agent cannot be made, for example outside a git repository | `agent()` throws |
 
 Inside `parallel` and `pipeline`:
 
@@ -115,6 +116,7 @@ Inside `parallel` and `pipeline`:
 - A programming or configuration error rejects the whole call: `ReferenceError`, `SyntaxError`, a non-deterministic call, an unknown tool or phase, an `effort` or `isolation` that does not exist, a slot or stage that is not a function, a write tool without isolation, a nested workflow, two writers on one branch, or a journal that cannot be written.
 - More than 4096 items in one call rejects.
 - A stage that returns `null` is a normal value and goes on to the next stage.
+- A script can keep the promise of a call and await it later or never. When that call fails and the script goes on, the log says what failed.
 
 Count explicit votes so failed or skipped agents cannot confirm a finding. For example, this rule requires two approvals.
 
