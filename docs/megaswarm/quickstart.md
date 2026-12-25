@@ -19,7 +19,7 @@ No Console account, but a ChatGPT plan with the Codex CLI? That works too. See [
 
 ## Step 1: Connect it to Claude Code
 
-Run these in a terminal. The first one opens a browser tab where you sign in; see [Sign in](/megaswarm/runners#sign-in) for what it does.
+Run these in a terminal. The first one opens a browser tab where you sign in; see [Sign in](/megaswarm/runners#sign-in) for what it does. Claude Code keeps its own login: if it says that login is about to expire or has ended, run `/login` in Claude Code first. Otherwise it can switch to this sign-in without asking, which bills the conversation to your Console account.
 
 ```bash
 ant auth login

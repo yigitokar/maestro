@@ -425,7 +425,7 @@ async function parseExecutionOptions(
     if (!(await hasClaudeCredentials(io.env))) {
       io.stderr.write(
         `megaswarm: no Claude credentials. ${CLAUDE_SIGN_IN}, or use --dry-run to run the script ` +
-          'against an in-memory fake runner. See https://docs.careresearch.ai/megaswarm/runners#claude\n',
+          'against an in-memory fake runner. See https://docs.careresearch.ai/megaswarm/runners#sign-in\n',
       );
       return null;
     }

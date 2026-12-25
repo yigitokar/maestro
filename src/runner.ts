@@ -6,7 +6,6 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 import { betaJSONSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/beta/json-schema';
-import { WorkloadIdentityError } from '@anthropic-ai/sdk/lib/credentials/types';
 import type { BetaRunnableTool } from '@anthropic-ai/sdk/lib/tools/BetaRunnableTool';
 import { CLAUDE_SIGN_IN } from './claude-auth.js';
 import { resolveClaudeModel } from './models.js';
@@ -102,6 +101,11 @@ function isAbortError(e: unknown, signal: AbortSignal): boolean {
   return signal.aborted || e instanceof Anthropic.APIUserAbortError || e instanceof Aborted;
 }
 
+/** The SDK does not export the class of the errors from getting or renewing a token, only their name. */
+function isSignInError(e: unknown): e is Error & { statusCode: number | null } {
+  return e instanceof Anthropic.AnthropicError && e.name === 'WorkloadIdentityError';
+}
+
 /** 429, 5xx (incl. 529) and connection errors: retried by the SDK, then with longer waits by the runner. */
 function isTransient(e: unknown): boolean {
   if (e instanceof Anthropic.APIUserAbortError) return false;
@@ -112,7 +116,7 @@ function isTransient(e: unknown): boolean {
   }
   // Renewing a sign-in fails with an error of its own. Without a status, only the text tells a lost
   // connection from a missing file.
-  if (e instanceof WorkloadIdentityError) {
+  if (isSignInError(e)) {
     if (e.statusCode === null) return /failed to reach token endpoint/i.test(e.message);
     return e.statusCode === 429 || e.statusCode >= 500;
   }
@@ -126,8 +130,7 @@ function errorText(e: unknown): string {
   if (text.startsWith('error: Could not resolve authentication method'))
     return `error: Could not resolve authentication method: no Claude credentials. ${CLAUDE_SIGN_IN}.`;
   // Not for a failed token exchange of workload identity federation, which has no one to sign in.
-  const signIn =
-    e instanceof WorkloadIdentityError && /^(User OAuth|Access token|Credentials file)/.test(e.message);
+  const signIn = isSignInError(e) && /^(User OAuth|Access token|Credentials file)/.test(e.message);
   if (signIn && !isTransient(e)) return `${text}. ${CLAUDE_SIGN_IN}.`;
   return text;
 }
