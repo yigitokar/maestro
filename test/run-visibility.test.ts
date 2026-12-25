@@ -94,9 +94,6 @@ describe('WorkflowResult', () => {
     const cwd = await tmp();
     for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_PROFILE'])
       vi.stubEnv(name, undefined);
-    // Not this machine's own sign-in either.
-    vi.stubEnv('HOME', cwd);
-    vi.stubEnv('XDG_CONFIG_HOME', cwd);
     const client = await connect({ cwd, runner: new AnthropicRunner({ retryDelayMs: 0 }) });
     const { reply } = await runOverMcp(client, FAN_OUT, ['a', 'b']);
     expect(reply).toMatchObject({ status: 'done', degraded: true, result: { findings: [] } });

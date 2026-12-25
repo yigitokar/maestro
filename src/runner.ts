@@ -6,7 +6,9 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 import { betaJSONSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/beta/json-schema';
+import { WorkloadIdentityError } from '@anthropic-ai/sdk/lib/credentials/types';
 import type { BetaRunnableTool } from '@anthropic-ai/sdk/lib/tools/BetaRunnableTool';
+import { CLAUDE_SIGN_IN } from './claude-auth.js';
 import { resolveClaudeModel } from './models.js';
 import { toStructuredOutputSchema } from './output-schema.js';
 import {
@@ -108,13 +110,26 @@ function isTransient(e: unknown): boolean {
     const status = e.status as number | undefined;
     return status === 429 || (typeof status === 'number' && status >= 500);
   }
+  // Renewing a sign-in fails with an error of its own. Without a status, only the text tells a lost
+  // connection from a missing file.
+  if (e instanceof WorkloadIdentityError) {
+    if (e.statusCode === null) return /failed to reach token endpoint/i.test(e.message);
+    return e.statusCode === 429 || e.statusCode >= 500;
+  }
   return false;
 }
 
 function errorText(e: unknown): string {
   if (e instanceof Anthropic.BadRequestError) return `400 bad request: ${e.message}`;
   if (e instanceof Anthropic.APIError && e.status !== undefined) return `API error ${e.status}: ${e.message}`;
-  return `error: ${e instanceof Error ? e.message : String(e)}`;
+  const text = `error: ${e instanceof Error ? e.message : String(e)}`;
+  if (text.startsWith('error: Could not resolve authentication method'))
+    return `error: Could not resolve authentication method: no Claude credentials. ${CLAUDE_SIGN_IN}.`;
+  // Not for a failed token exchange of workload identity federation, which has no one to sign in.
+  const signIn =
+    e instanceof WorkloadIdentityError && /^(User OAuth|Access token|Credentials file)/.test(e.message);
+  if (signIn && !isTransient(e)) return `${text}. ${CLAUDE_SIGN_IN}.`;
+  return text;
 }
 
 const isToolUse = (b: { type: string }) => b.type === 'tool_use' || b.type === 'server_tool_use';
@@ -147,6 +162,7 @@ function buildOutputFormat(schema: JSONSchema) {
 
 export class AnthropicRunner implements AgentRunner {
   #client: Anthropic | undefined;
+  readonly #ownClient: boolean;
   readonly maxTurns: number;
   readonly maxTokens: number;
   /** Largest max_tokens of any single request: the raised stage-2 retry (spec 3.5 max_tokens_per_turn). */
@@ -157,6 +173,7 @@ export class AnthropicRunner implements AgentRunner {
 
   constructor(opts: AnthropicRunnerOptions = {}) {
     this.#client = opts.client;
+    this.#ownClient = opts.client === undefined;
     this.maxTurns = opts.maxTurns ?? LIMITS.maxTurns;
     this.maxTokens = opts.maxTokens ?? LIMITS.maxTokensPerTurn;
     this.maxRequestTokens = sdkRequestLimit(this.maxTokens);
@@ -178,7 +195,12 @@ export class AnthropicRunner implements AgentRunner {
       isAbortError,
       isTransient,
       retryAfter: (e) => (e instanceof Anthropic.APIError ? retryAfterMs(e.headers) : undefined),
-      errorText,
+      errorText: (e) => {
+        // The SDK looks for a sign-in once per client. When there was none, the next agent gets a new
+        // client, so an MCP server does not have to be restarted after signing in.
+        if (this.#ownClient && !(e instanceof Anthropic.APIError)) this.#client = undefined;
+        return errorText(e);
+      },
       open: (ctx) => this.#session(req, ctx),
     });
   }

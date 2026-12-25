@@ -7,8 +7,8 @@ icon: "rocket"
 ## Requirements
 
 - Node.js 22.18 or newer.
-- For agents on Claude: an `ANTHROPIC_API_KEY` in the environment.
-- For agents on Codex: the Codex CLI, installed and signed in. No Anthropic key is needed. See [Runners](/megaswarm/runners).
+- For agents on Claude: a [browser sign-in](/megaswarm/runners#sign-in) to the Claude Console, or an `ANTHROPIC_API_KEY` in the environment.
+- For agents on Codex: the Codex CLI, installed and signed in. No Anthropic account is needed. See [Runners](/megaswarm/runners).
 
 ## Install
 

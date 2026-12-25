@@ -8,7 +8,7 @@ A runner is what executes one agent. Choose one with `--runner` or the `runner` 
 
 | Runner | Agents run on | Needs |
 |---|---|---|
-| `anthropic` (default) | The Claude API | `ANTHROPIC_API_KEY` |
+| `anthropic` (default) | The Claude API | A [browser sign-in](#sign-in) or `ANTHROPIC_API_KEY` |
 | `codex` | The Codex CLI, one process per agent | Codex CLI installed and signed in |
 | `gemini` | The Google Gemini Interactions API (`@google/genai`) | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) |
 | `gateway` | Models through Vercel AI Gateway | `AI_GATEWAY_API_KEY` and a `provider/model` ID |
@@ -26,6 +26,23 @@ megaswarm run review.js --model claude-sonnet-5-5
 The run's model defaults to `claude-opus-5-5`. Set it with `--model`, or per agent with `opts.model`.
 
 The short names `fable`, `opus`, `sonnet` and `haiku` stand for the current model of each family: `claude-fable-5-2`, `claude-opus-5-6`, `claude-sonnet-5-6` and `claude-haiku-5-5`. A later version of Megaswarm can move a name to a newer model. Answers that were saved under a name are still reused then; use a full ID when the exact model matters. The models behind `fable` and `opus` require 30-day data retention. An organization without it gets an error for them and can use `claude-opus-5-5`.
+
+### Sign in
+
+You do not have to create an API key. Install [`ant`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart), Anthropic's command line tool, and sign in once:
+
+```bash
+ant auth login
+```
+
+A browser tab opens where you sign in to the Claude Console and choose a workspace. Megaswarm then finds the sign-in by itself and renews it while it runs. After some weeks it ends, and the agents' error tells you to sign in again.
+
+- **Cost.** The agents are billed to your Console organization at API prices, as with a key. The Console is separate from claude.ai: a Claude subscription does not pay for the agents. Max, Ultra and Team plans do include [monthly API credits](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers) that you can claim for your organization.
+- **What is used first.** `ANTHROPIC_API_KEY`, then `ANTHROPIC_AUTH_TOKEN`, then the profile that `ANTHROPIC_PROFILE` names, then workload identity federation, then the sign-in.
+- **Where it is kept.** In a file in your home folder, not in the environment. An agent with the `shell` tool can read files in your home folder, and so also this one.
+- **Claude Code.** It keeps a login of its own. When Claude Code says that login is about to expire or has ended, run `/login` there before you go on. Otherwise it can switch to this sign-in without asking, which sends the conversation to your Console organization and bills it.
+
+### Limits
 
 Limits for one agent: at most 40 model turns, and 16,000 output tokens per request.
 

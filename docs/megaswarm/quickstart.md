@@ -12,13 +12,21 @@ You need three things:
 
 - [Claude Code](https://claude.com/claude-code), installed and working.
 - The [Megaswarm CLI](/megaswarm/getting-started#install) on your PATH. Check with `megaswarm --help`.
-- An Anthropic API key. The agents Megaswarm starts are paid for with this key.
+- A [Claude Console](https://platform.claude.com) account. The agents Megaswarm starts are paid for with this account, not with your Claude plan.
+- [`ant`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart), Anthropic's command line tool, to sign in to that account. An API key works too.
 
-No API key, but a ChatGPT plan with the Codex CLI? That works too. See [No API key? Use Codex](#no-api-key-use-codex).
+No Console account, but a ChatGPT plan with the Codex CLI? That works too. See [No Console account? Use Codex](#no-console-account-use-codex).
 
 ## Step 1: Connect it to Claude Code
 
-Run this in a terminal. Put your own key in place of `sk-ant-...`.
+Run these in a terminal. The first one opens a browser tab where you sign in; see [Sign in](/megaswarm/runners#sign-in) for what it does.
+
+```bash
+ant auth login
+claude mcp add --scope user megaswarm -- megaswarm mcp
+```
+
+If you have an API key, use this command instead of both. Put your own key in place of `sk-ant-...`.
 
 ```bash
 claude mcp add --scope user megaswarm -e ANTHROPIC_API_KEY=sk-ant-... -- megaswarm mcp
@@ -66,7 +74,7 @@ megaswarm viz <runId>
 
 ## Good to know
 
-- **It costs money.** Every agent uses tokens from your API key. A review of a small change costs from a few tens of cents to a few dollars; a sweep over hundreds of files can cost much more. Tell Claude a limit, as in the third example above.
+- **It costs money.** Every agent uses tokens that are billed to your Console account. A review of a small change costs from a few tens of cents to a few dollars; a sweep over hundreds of files can cost much more. Tell Claude a limit, as in the third example above.
 - **Agents only read by default.** They cannot change your files unless the workflow asks for agents that write, and those work on separate git branches, not in your checkout.
 - **Megaswarm keeps its notes in a `.megaswarm/` folder** inside your project. Add `.megaswarm/` to that project's `.gitignore`.
 
@@ -74,11 +82,11 @@ megaswarm viz <runId>
 
 - Type `/mcp` in Claude Code. `megaswarm` should be in the list and connected. If it is not, repeat Step 1 and restart Claude Code.
 - Claude answered by itself and started no agents? Ask again and say "use a Megaswarm workflow".
-- A run failed at once with a message about a missing API key or authentication? The key in Step 1 was missing or wrong. Run `claude mcp remove megaswarm`, then repeat Step 1.
+- A run failed at once with a message about missing credentials or authentication? Run `ant auth login` again and start the run again. If you used an API key, it was missing or wrong: run `claude mcp remove megaswarm`, then repeat Step 1.
 
-## No API key? Use Codex
+## No Console account? Use Codex
 
-If you have the [Codex CLI](https://github.com/openai/codex) installed and signed in, the agents can run on your ChatGPT plan. Use this command in Step 1 in place of the one above:
+If you have the [Codex CLI](https://github.com/openai/codex) installed and signed in, the agents can run on your ChatGPT plan. Use this command in Step 1 in place of the ones above:
 
 ```bash
 claude mcp add --scope user megaswarm -- megaswarm mcp --runner codex

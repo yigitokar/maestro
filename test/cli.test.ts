@@ -263,12 +263,12 @@ throw new Error('boom');`,
     expect(res.stderr).not.toContain('megaswarm viz:');
   });
 
-  it('without --dry-run and without ANTHROPIC_API_KEY: explains and exits 1, nothing runs', async () => {
+  it('without --dry-run and without Claude credentials: explains and exits 1, nothing runs', async () => {
     const dir = await tmp();
     await writeFile(path.join(dir, 'demo.js'), SCRIPT);
     const res = await cli(['run', 'demo.js', '--args', '{}'], dir, {});
     expect(res.code).toBe(1);
-    expect(res.stderr).toMatch(/ANTHROPIC_API_KEY is not set/);
+    expect(res.stderr).toMatch(/no Claude credentials.*ant auth login.*ANTHROPIC_API_KEY/);
     expect(res.stderr).toMatch(/--dry-run/);
   });
 
@@ -457,14 +457,14 @@ describe('megaswarm mcp', () => {
     }
   });
 
-  it('without ANTHROPIC_API_KEY it warns on stderr and still starts; nothing goes to stdout', async () => {
+  it('without Claude credentials it warns on stderr and still starts; nothing goes to stdout', async () => {
     const dir = await tmp();
     const m = mcpCli([], dir, {});
     let stdout = '';
     m.toClient.on('data', (c) => (stdout += c));
     m.toServer.end();
     expect(await m.code).toBe(0);
-    expect(m.stderr()).toMatch(/ANTHROPIC_API_KEY is not set; Workflow runs will fail/);
+    expect(m.stderr()).toMatch(/Workflow runs will fail: no Claude credentials.*ant auth login/);
     expect(stdout).toBe('');
   });
 

@@ -20,7 +20,7 @@ The server carries the guide that teaches Claude how to write scripts: Claude re
 mkdir -p ~/.claude/skills/megaswarm-workflow-authoring && curl -fsSL https://raw.githubusercontent.com/yigitokar/maestro/main/skill/SKILL.md -o ~/.claude/skills/megaswarm-workflow-authoring/SKILL.md
 ```
 
-With the default runner the server uses the `ANTHROPIC_API_KEY` in Claude Code's environment, and the agents' cost is billed to that key. To run agents on your Codex plan instead, add `--runner codex` to the server command.
+With the default runner the server uses the `ANTHROPIC_API_KEY` in Claude Code's environment or, without one, your [browser sign-in](/megaswarm/runners#sign-in) to the Claude Console. The agents' cost is billed to that account, not to your Claude plan. To run agents on your Codex plan instead, add `--runner codex` to the server command.
 
 ## The eight tools
 

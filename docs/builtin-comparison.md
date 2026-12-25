@@ -39,5 +39,4 @@ Sıra önem sırası değildir.
 - **Yetenek:** ajanlara web ve MCP araçları (`docs/decisions.md` veri sızdırma riskini gerekçe gösteriyor, isteğe bağlı kalmalı), run düzeyinde `effort`, MCP'de run başına bütçe, kayıtlı workflow'ların araç açıklamasında listelenmesi, script'te `console.log`, alt klasörlerdeki `CLAUDE.md` ve `AGENTS.md`, salt okunur `bash`'te `git blame`.
 - **Dayanıklılık:** uzun istekler için streaming, `refusal` için yedek model, şemaya uymayan Codex cevabı için ikinci deneme, sessiz kalan Codex ajanı için süre sınırı, durdurulan yazıcının arkada kalan komutları, API'nin reddedeceği şemayı iş yapılmadan önce yakalamak.
 - **Gözlem:** ajan başına tam döküm dosyası, çok sayıda hatada kısalan `inspect`, çok uzun sonuçta dosya yolu, yazıcıların görmediği commit'siz dosyalar için uyarı, boş commit'i yakalamak.
-- **CLI:** `megaswarm run` yalnızca `ANTHROPIC_API_KEY`'e bakıyor; SDK başka kimlikleri de kabul ediyor.
 - **Ölçüm:** varsayılan `two-stage` modu en pahalısı, değiştirmek için kalite karşılaştırması gerekir. `eval` vaka başına tek deneme yapıyor, gürültüyü değişiklikten ayıramıyor.
