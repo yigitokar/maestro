@@ -10,6 +10,7 @@ import type { Readable, Writable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { parseBudgetDirective } from './budget.js';
+import { CLAUDE_SIGN_IN, hasClaudeCredentials } from './claude-auth.js';
 import { CodexRunner } from './codex-runner.js';
 import {
   type DiscussionProfile,
@@ -107,6 +108,7 @@ export const USAGE = `usage:
                      --dry-run takes precedence
   --structured-mode  schema output mode: two-stage, submit-tool, or single-stage
                      defaults: anthropic/gemini/auto two-stage; gateway/openai submit-tool
+  anthropic          requires a sign-in with \`ant auth login\` (Claude Console account) or ANTHROPIC_API_KEY
   gemini             requires GEMINI_API_KEY (or GOOGLE_API_KEY); defaults to gemini-4-hydrogen
   gateway            requires AI_GATEWAY_API_KEY and provider/model IDs via --model or agent opts.model
   openai             requires OPENAI_API_KEY and OpenAI model IDs (gpt-6.2-astra) via --model or agent opts.model
@@ -420,10 +422,10 @@ async function parseExecutionOptions(
     }
     runner = new OpenAIRunner({ apiKey: io.env.OPENAI_API_KEY, structuredMode });
   } else {
-    if (!io.env.ANTHROPIC_API_KEY) {
+    if (!(await hasClaudeCredentials(io.env))) {
       io.stderr.write(
-        'megaswarm: ANTHROPIC_API_KEY is not set. Agents call the Anthropic API; export the key first, ' +
-          'or use --dry-run to run the script against an in-memory fake runner.\n',
+        `megaswarm: no Claude credentials. ${CLAUDE_SIGN_IN}, or use --dry-run to run the script ` +
+          'against an in-memory fake runner. See https://docs.careresearch.ai/megaswarm/runners#sign-in\n',
       );
       return null;
     }
@@ -530,12 +532,8 @@ async function discussCommand(p: Parsed, io: CliIO): Promise<number> {
     const missing = [];
     if (routes.includes('gemini') && !geminiKeyFromEnv(io.env))
       missing.push('GEMINI_API_KEY or GOOGLE_API_KEY');
-    if (
-      routes.includes('anthropic') &&
-      !io.env.ANTHROPIC_API_KEY?.trim() &&
-      !io.env.ANTHROPIC_AUTH_TOKEN?.trim()
-    )
-      missing.push('ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN');
+    if (routes.includes('anthropic') && !(await hasClaudeCredentials(io.env)))
+      missing.push('ANTHROPIC_API_KEY (or a sign-in with `ant auth login`)');
     if (missing.length)
       throw new Error(`discuss needs ${missing.join(' and ')}. Use --dry-run for an offline preview.`);
   }
@@ -703,8 +701,13 @@ async function mcpCommand(p: Parsed, io: CliIO): Promise<number> {
   const structuredMode = structuredModeFlag(p);
   const geminiApiKey = geminiKeyFromEnv(io.env);
   // stdout is the MCP channel: diagnostics go to stderr only.
-  if (!dryRun && selectedRunner === 'anthropic' && !io.env.ANTHROPIC_API_KEY) {
-    io.stderr.write('megaswarm mcp: ANTHROPIC_API_KEY is not set; Workflow runs will fail until it is.\n');
+  if (!dryRun && selectedRunner === 'anthropic') {
+    // A sign-in that cannot be read must not keep the server from starting.
+    const problem = await hasClaudeCredentials(io.env).then(
+      (found) => (found ? undefined : `no Claude credentials. ${CLAUDE_SIGN_IN}.`),
+      errorText,
+    );
+    if (problem) io.stderr.write(`megaswarm mcp: Workflow runs will fail: ${problem}\n`);
   }
   if (!dryRun && selectedRunner === 'gemini' && !geminiApiKey) {
     io.stderr.write(

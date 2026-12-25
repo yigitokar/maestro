@@ -87,7 +87,7 @@ The write set is available only with `isolation: 'worktree'`.
 
 Asking for a write tool without isolation makes `agent()` throw.
 
-Commands an agent runs through `bash` or `shell` do not see `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `AI_GATEWAY_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `OPENAI_API_KEY`.
+Commands an agent runs through `bash` or `shell` do not see `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_IDENTITY_TOKEN`, `AI_GATEWAY_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `OPENAI_API_KEY`. A sign-in is a file, not a variable: `shell` can read it, like the other files in your home folder.
 
 ## Agents that write code
 

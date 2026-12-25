@@ -188,6 +188,7 @@ describe('shell-words and the bash allowlist', () => {
   it.each([
     'ANTHROPIC_API_KEY',
     'ANTHROPIC_AUTH_TOKEN',
+    'ANTHROPIC_IDENTITY_TOKEN',
     'AI_GATEWAY_API_KEY',
     'GEMINI_API_KEY',
     'GOOGLE_API_KEY',

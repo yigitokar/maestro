@@ -54,7 +54,7 @@ Three models give independent proposals. Each questions the other two, receives 
 |---|---|---|---|
 | A | `neon` | `gemini-4-neon` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 | B | `astra` | `gpt-6.3-astra` | Signed-in Codex CLI |
-| C | `claude` | `claude-opus-5-5` | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` |
+| C | `claude` | `claude-opus-5-5` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or a [browser sign-in](/megaswarm/runners#sign-in) |
 
 Use `--models` with exactly three comma-separated aliases or model IDs. The order sets seats A, B and C. The default `--runner auto` routes each model individually. For `--runner gateway`, supply three explicit `provider/model` IDs and set `AI_GATEWAY_API_KEY`. The participants have read-only project access and receive each other's contributions. Only use providers you trust with the topic and relevant project context.
 
@@ -176,7 +176,7 @@ The server exits when its client disconnects or is gone. Runs in progress are st
 
 | Variable | Used for |
 |---|---|
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | The Claude runner. |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | The Claude runner. Not needed after a [browser sign-in](/megaswarm/runners#sign-in). |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | The Gemini runner (`--runner gemini` and Gemini models in `--runner auto`). |
 | `AI_GATEWAY_API_KEY` | The Vercel AI Gateway runner (`--runner gateway`). |
 | `OPENAI_API_KEY` | The OpenAI runner (`--runner openai`). |
