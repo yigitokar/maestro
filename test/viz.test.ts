@@ -343,34 +343,65 @@ describe('export', () => {
     more: object = {},
     next: object = { lines: [{ type: 'run_end', t: 501, ok: true }] },
   ) {
-    type Item = { className: string; textContent: string; title: string; children: Item[] };
+    type Item = { className: string; textContent: string; title: string; children: Item[]; click(): void };
     const elements: Item[] = [];
-    function element() {
-      const node = {
-        style: {},
-        className: '',
-        textContent: '',
-        title: '',
-        clientWidth: 900,
-        children: [] as Item[],
-        addEventListener() {},
-        setAttribute() {},
-        removeAttribute() {},
-        append() {},
-        appendChild(child: Item) {
-          this.children.push(child);
-        },
-        replaceChildren() {
-          this.children = [];
-        },
-        contains() {
-          return false;
-        },
-      };
-      elements.push(node);
-      return node;
+    /** How many children an element had each time its width was read, which lays the page out. */
+    const measured: number[] = [];
+    class FakeElement implements Item {
+      style = {};
+      className = '';
+      title = '';
+      text = '';
+      children: Item[] = [];
+      constructor() {
+        elements.push(this);
+      }
+      get textContent() {
+        return this.text;
+      }
+      set textContent(value: string) {
+        this.text = value;
+        this.children = [];
+      }
+      get clientWidth() {
+        measured.push(this.children.length);
+        return 900;
+      }
+      get childNodes() {
+        return this.children;
+      }
+      get lastChild() {
+        return this.children.at(-1);
+      }
+      click() {}
+      focus() {}
+      addEventListener(type: string, listener: () => void) {
+        if (type === 'click') this.click = listener;
+      }
+      setAttribute() {}
+      removeAttribute() {}
+      append() {}
+      appendChild(child: Item) {
+        this.children.push(child);
+      }
+      replaceChildren(...items: Item[]) {
+        this.children = items;
+      }
+      replaceChild(item: Item, old: Item) {
+        this.children[this.children.indexOf(old)] = item;
+      }
+      removeChild(old: Item) {
+        this.children.splice(this.children.indexOf(old), 1);
+      }
+      isEqualNode(other: Item) {
+        return JSON.stringify(this) === JSON.stringify(other);
+      }
+      contains() {
+        return false;
+      }
     }
-    const nodes = new Map<string, ReturnType<typeof element>>();
+    const element = () => new FakeElement();
+    const nodes = new Map<string, FakeElement>();
     const getElementById = (id: string) => {
       if (!nodes.has(id)) nodes.set(id, element());
       return nodes.get(id)!;
@@ -383,7 +414,7 @@ describe('export', () => {
       document: {
         getElementById,
         createElement: element,
-        createTextNode: (textContent: string) => ({ ...element(), textContent }),
+        createTextNode: (text: string) => Object.assign(element(), { text }),
         addEventListener() {},
       },
       fetch: async () => ({
@@ -395,8 +426,45 @@ describe('export', () => {
     return {
       last: (name: string) => elements.findLast((e) => e.className === name),
       text: (id: string) => getElementById(id).textContent,
+      children: (id: string) => [...getElementById(id).children],
+      measured,
     };
   }
+
+  it('keeps what the reader scrolled in place while a live run redraws', async () => {
+    const agent = (id: number) => [
+      { type: 'agent_start', id, key: `k${id}`, label: `a${id}`, t: 1 },
+      { type: 'agent_prompt', id, prompt: 'the same long prompt', schema: false, t: 1 },
+      { type: 'agent_running', id, t: 2 },
+    ];
+    const { last, children, measured } = livePage(
+      [
+        { type: 'run_start', t: 0, name: 'w', runner: 'CodexRunner', model: 'm', phases: [], concurrency: 2 },
+        ...agent(0),
+        ...agent(1),
+      ],
+      {},
+      { now: 600, lines: [{ type: 'agent_end', id: 1, key: 'k1', status: 'skipped', usage: {}, t: 400 }] },
+    );
+    const bar = last('bar')!;
+    bar.click();
+    const [chip, , prompt] = children('d-body');
+    expect(prompt!.children.map((c) => c.textContent)).toEqual(['Prompt', 'the same long prompt']);
+
+    measured.length = 0;
+    await new Promise((resolve) => setImmediate(resolve));
+    // The page is laid out when the timeline is measured. Empty, it would shorten the page and move the reader up.
+    expect(measured.length).toBeGreaterThan(0);
+    expect(measured).not.toContain(0);
+    // The agent ended, but its prompt is still the same element, with its own scroll position.
+    expect(children('d-body')[0]).not.toBe(chip);
+    expect(children('d-body')[2]).toBe(prompt);
+
+    // Another agent with the same prompt starts from the top.
+    children('timeline')[0]!.children.at(-1)!.children[0]!.children[1]!.children[0]!.click();
+    expect(children('d-body')[2]).not.toBe(prompt);
+    expect(children('d-body')[2]).toEqual(prompt);
+  });
 
   it('does not show a run that lost agents as simply done, and calls a killed one interrupted', () => {
     const agents = (...status: string[]) => [

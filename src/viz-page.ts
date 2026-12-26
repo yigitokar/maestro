@@ -537,7 +537,6 @@ const SCRIPT = `
     renderHeader(attempts, a);
     var host = $('timeline');
     var keep = host.scrollLeft;
-    host.textContent = '';
     if (a && a.order.length + a.lanes.length > 0) renderTimeline(host, a);
     else renderJournalOnly(host);
     host.scrollLeft = keep;
@@ -815,10 +814,13 @@ const SCRIPT = `
       laneEl2.appendChild(row2);
       tl.appendChild(laneEl2);
     }
-    host.appendChild(tl);
+    // Swap in one step: the width is read above, and a layout with the timeline empty would make the
+    // page shorter and pull its scroll position up.
+    host.replaceChildren(tl);
   }
 
   function renderJournalOnly(host) {
+    host.textContent = '';
     if (!state.entries.length) {
       host.appendChild(el('p', 'empty', LIVE ? 'No events yet. They appear here when the run starts.' : 'There is no record for this run.'));
       return;
@@ -894,6 +896,16 @@ const SCRIPT = `
   }
   function pre(text) { return el('pre', null, text); }
 
+  /** Replaces only the children that differ, so a live update keeps the scroll position and selection of the rest. */
+  function updateChildren(host, nodes) {
+    nodes.forEach(function (node, i) {
+      var old = host.childNodes[i];
+      if (!old) host.appendChild(node);
+      else if (!old.isEqualNode(node)) host.replaceChild(node, old);
+    });
+    while (host.childNodes.length > nodes.length) host.removeChild(host.lastChild);
+  }
+
   function detailFor(g) {
     if (g.noRow) return { missing: true };
     var base = g.key + '|' + g.status;
@@ -917,14 +929,16 @@ const SCRIPT = `
     return null;
   }
 
+  var shownDetail = null;
   function renderDetail(g, a) {
     var s = g.start === null ? (g.status || 'ok') : agentState(g);
     $('d-title').textContent = agentName(g);
     var body = $('d-body');
-    var keepScroll = body.scrollTop;
-    body.textContent = '';
-    var chip = el('span', 'chip s-' + s, STATUS_TEXT[s]);
-    body.appendChild(chip);
+    // The texts of another agent start from the top, even when they are the same.
+    var agent = (a ? a.t0 : 'row') + ':' + g.id;
+    if (shownDetail !== agent) body.textContent = '';
+    shownDetail = agent;
+    var parts = [el('span', 'chip s-' + s, STATUS_TEXT[s])];
 
     var facts = el('dl', 'facts');
     function fact(k, v) { if (v === undefined || v === null || v === '') return; facts.appendChild(el('dt', null, k)); facts.appendChild(el('dd', null, v)); }
@@ -958,20 +972,20 @@ const SCRIPT = `
     }
     if (s === 'cached') fact('Note', 'The result came from the journal; no model was called. The token counts are from the first run.');
     fact('Key', g.key);
-    body.appendChild(facts);
+    parts.push(facts);
 
-    if (p) body.appendChild(section('Prompt', pre(p.prompt), p.truncated ? 'Showing the first 4,000 characters.' : null));
+    if (p) parts.push(section('Prompt', pre(p.prompt), p.truncated ? 'Showing the first 4,000 characters.' : null));
 
     if (s === 'running' || s === 'queued') {
-      body.appendChild(section('Result', el('p', 'note', s === 'queued' ? 'The agent is waiting for a concurrency slot.' : 'The agent is still running.')));
+      parts.push(section('Result', el('p', 'note', s === 'queued' ? 'The agent is waiting for a concurrency slot.' : 'The agent is still running.')));
     } else {
       var d = detailFor(g);
-      if (!d) body.appendChild(section('Result', el('p', 'note', LIVE ? 'Loading…' : 'This file holds no result.')));
-      else if (d.missing) body.appendChild(section('Result', el('p', 'note', 'No journal row found.')));
+      if (!d) parts.push(section('Result', el('p', 'note', LIVE ? 'Loading…' : 'This file holds no result.')));
+      else if (d.missing) parts.push(section('Result', el('p', 'note', 'No journal row found.')));
       else {
-        if (d.error) body.appendChild(section('Error', el('p', 'err', d.error)));
-        body.appendChild(section('Result', pre(d.result), d.resultTruncated ? 'Showing the first 20,000 characters.' : null));
-        if (d.raw) body.appendChild(section('Raw text (did not match the schema)', pre(d.raw)));
+        if (d.error) parts.push(section('Error', el('p', 'err', d.error)));
+        parts.push(section('Result', pre(d.result), d.resultTruncated ? 'Showing the first 20,000 characters.' : null));
+        if (d.raw) parts.push(section('Raw text (did not match the schema)', pre(d.raw)));
         if (d.trace) {
           var ul = el('ul', 'calls');
           if (!d.trace.toolCalls.length) ul.appendChild(el('li', null, 'No tool calls.'));
@@ -979,13 +993,13 @@ const SCRIPT = `
             var li = el('li', c.ok ? null : 'bad', (c.ok ? '✓ ' : '✗ ') + c.tool + '  ' + c.inputSummary);
             ul.appendChild(li);
           });
-          body.appendChild(section('Tool calls (' + d.trace.toolCalls.length + ')', ul));
-          if (d.trace.finalText) body.appendChild(section('Final text', pre(d.trace.finalText)));
+          parts.push(section('Tool calls (' + d.trace.toolCalls.length + ')', ul));
+          if (d.trace.finalText) parts.push(section('Final text', pre(d.trace.finalText)));
         }
-        if (d.worktree) body.appendChild(section('Dirty worktree', pre(d.worktree.path + '\\n' + d.worktree.diffStat)));
+        if (d.worktree) parts.push(section('Dirty worktree', pre(d.worktree.path + '\\n' + d.worktree.diffStat)));
       }
     }
-    body.scrollTop = keepScroll;
+    updateChildren(body, parts);
   }
 
   // ---------------------------------------------------------------------------------------------
